@@ -20,7 +20,14 @@ compare policies side by side, and read the coordinator's "Why?" explanations.
 Five policies in the dropdowns: run-to-failure, fixed interval, threshold,
 twin scheduler, and a trained RL agent (see results/RL_RESULTS.md for its
 honest evaluation - it beats run-to-failure but not the twin scheduler).
+Also in the dashboard: early-warning alerts (amber/red), a click-a-machine
+inspector with the RL agent's live Q-values, scenario presets, and a
+control-room chat that answers questions and takes orders ("break machine 3",
+"send crew to M2"). The chat is an offline rule bot by default; pick Gemini
+or Grok in its brain selector and paste your own API key for real AI answers
+(key lives in the tab only, rule bot is the automatic fallback).
 Live version: https://varnika2306.github.io/agentic-digital-twin/
+Frozen fallback copy (no AI mode): https://varnika2306.github.io/agentic-digital-twin/stable.html
 
 Demo 4 - the same factories as an auto-playing matplotlib animation:
     python3 demo.py movie             # ~50s window, saves demo_dashboard.png
