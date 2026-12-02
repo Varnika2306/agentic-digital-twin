@@ -1,5 +1,5 @@
 # Agentic Digital Twin for Predictive Maintenance in Manufacturing
-Sai Varnika Kandimalla (1RV24IS103), Team B109 - AI & ML project, RVCE
+Sai Varnika Kandimalla, Team B109 - AI & ML project, RVCE
 
 ## One-page run guide (live demo)
 

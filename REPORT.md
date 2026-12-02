@@ -1,5 +1,5 @@
 # Agentic Digital Twin for Predictive Maintenance in Manufacturing
-Sai Varnika Kandimalla (1RV24IS103), Team B109 (solo) - AI & ML project
+Sai Varnika Kandimalla, Team B109 (solo) - AI & ML project
 
 ## 1. Problem and motivation
 Unplanned machine breakdowns are the costliest events in manufacturing. We build a
