@@ -1,0 +1,18 @@
+{
+  "per_bearing": {
+    "Bearing1_4": {
+      "rmse": 0.0996,
+      "phm_score": -0.2354
+    },
+    "Bearing2_5": {
+      "rmse": 0.3095,
+      "phm_score": -0.8708
+    },
+    "Bearing3_2": {
+      "rmse": 0.2438,
+      "phm_score": -0.6935
+    }
+  },
+  "rmse_mean": 0.2176,
+  "phm_mean": -0.5999
+}

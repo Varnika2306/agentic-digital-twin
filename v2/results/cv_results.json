@@ -1,0 +1,127 @@
+{
+ "n_folds": 17,
+ "window": 20,
+ "seeds_per_fold": 3,
+ "epochs": 30,
+ "per_fold": {
+  "Bearing1_1": {
+   "data": 0.3525,
+   "physics": 0.3308,
+   "hybrid": 0.1989
+  },
+  "Bearing1_2": {
+   "data": 0.3273,
+   "physics": 0.3507,
+   "hybrid": 0.2816
+  },
+  "Bearing1_3": {
+   "data": 0.2756,
+   "physics": 0.2752,
+   "hybrid": 0.1995
+  },
+  "Bearing1_4": {
+   "data": 0.2383,
+   "physics": 0.1898,
+   "hybrid": 0.1611
+  },
+  "Bearing1_5": {
+   "data": 0.1742,
+   "physics": 0.1598,
+   "hybrid": 0.1153
+  },
+  "Bearing1_6": {
+   "data": 0.2464,
+   "physics": 0.3004,
+   "hybrid": 0.163
+  },
+  "Bearing1_7": {
+   "data": 0.2666,
+   "physics": 0.2451,
+   "hybrid": 0.348
+  },
+  "Bearing2_1": {
+   "data": 0.1496,
+   "physics": 0.1628,
+   "hybrid": 0.2395
+  },
+  "Bearing2_2": {
+   "data": 0.1493,
+   "physics": 0.1802,
+   "hybrid": 0.1866
+  },
+  "Bearing2_3": {
+   "data": 0.3183,
+   "physics": 0.2558,
+   "hybrid": 0.2027
+  },
+  "Bearing2_4": {
+   "data": 0.2583,
+   "physics": 0.2547,
+   "hybrid": 0.2448
+  },
+  "Bearing2_5": {
+   "data": 0.3464,
+   "physics": 0.3301,
+   "hybrid": 0.1868
+  },
+  "Bearing2_6": {
+   "data": 0.1902,
+   "physics": 0.1415,
+   "hybrid": 0.1746
+  },
+  "Bearing2_7": {
+   "data": 0.435,
+   "physics": 0.4588,
+   "hybrid": 0.4651
+  },
+  "Bearing3_1": {
+   "data": 0.2537,
+   "physics": 0.463,
+   "hybrid": 0.5296
+  },
+  "Bearing3_2": {
+   "data": 0.306,
+   "physics": 0.3246,
+   "hybrid": 0.2442
+  },
+  "Bearing3_3": {
+   "data": 0.2185,
+   "physics": 0.683,
+   "hybrid": 0.6997
+  }
+ },
+ "summary": {
+  "data": {
+   "mean": 0.2651,
+   "std": 0.075,
+   "median": 0.2583
+  },
+  "physics": {
+   "mean": 0.3004,
+   "std": 0.1331,
+   "median": 0.2752
+  },
+  "hybrid": {
+   "mean": 0.273,
+   "std": 0.1501,
+   "median": 0.2027
+  }
+ },
+ "wilcoxon": {
+  "data_vs_physics": {
+   "p": 0.6777,
+   "physics_wins_folds": 9,
+   "of": 17
+  },
+  "data_vs_hybrid": {
+   "p": 0.5171,
+   "hybrid_wins_folds": 11,
+   "of": 17
+  },
+  "physics_vs_hybrid": {
+   "p": 0.1901,
+   "hybrid_wins_folds": 10,
+   "of": 17
+  }
+ }
+}

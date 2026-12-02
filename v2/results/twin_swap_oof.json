@@ -1,0 +1,38 @@
+{
+ "data": {
+  "threshold": {
+   "cost_mean": 11931.2,
+   "cost_std": 1693.6,
+   "fail_mean": 4.33
+  },
+  "twin_scheduler": {
+   "cost_mean": 12742.5,
+   "cost_std": 1272.1,
+   "fail_mean": 6.4
+  }
+ },
+ "physics": {
+  "threshold": {
+   "cost_mean": 11857.5,
+   "cost_std": 1674.0,
+   "fail_mean": 4.4
+  },
+  "twin_scheduler": {
+   "cost_mean": 11037.5,
+   "cost_std": 1767.2,
+   "fail_mean": 3.92
+  }
+ },
+ "hybrid": {
+  "threshold": {
+   "cost_mean": 9915.0,
+   "cost_std": 1500.9,
+   "fail_mean": 3.5
+  },
+  "twin_scheduler": {
+   "cost_mean": 11391.2,
+   "cost_std": 1341.7,
+   "fail_mean": 6.28
+  }
+ }
+}
