@@ -2,6 +2,7 @@
 Runs in seconds from cached features + pretrained weights.
   python3 demo.py twin [Bearing1_4]   -> live twin inference on a held-out bearing, saves demo_rul.png
   python3 demo.py factory             -> live factory simulation, 4 policies compared, saves demo_factory.png
+  python3 demo.py dashboard           -> live visual: twin RUL view + run-to-failure vs twin scheduler
 """
 import sys, os, json
 import numpy as np
@@ -92,9 +93,127 @@ def demo_factory():
     plt.xticks(rotation=20); plt.tight_layout(); plt.savefig(f"{ROOT}/demo_factory.png", dpi=130)
     print("saved demo_factory.png"); _open_image(f"{ROOT}/demo_factory.png")
 
+
+
+def demo_dashboard(preview=False):
+    """Live visual dashboard: twin RUL view + two factories side by side
+    (run-to-failure vs twin scheduler), machines green->red, crew, costs."""
+    import json
+    import matplotlib
+    if preview:
+        matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib import animation, gridspec
+    from matplotlib.patches import Circle, Rectangle
+    sys.path.insert(0, ROOT)
+    from sim.factory import FactoryEnv, N_MACHINES, HORIZON
+    from sim.policies import run_to_failure, TwinScheduler
+
+    tuned = json.load(open(f"{ROOT}/results/tuned.json"))
+    envA = FactoryEnv(pred_mode="physics", seed=100)   # run to failure
+    envB = FactoryEnv(pred_mode="physics", seed=100)   # twin scheduler (same fleet)
+    polB = TwinScheduler(tuned["gate"])
+    STEPS_PER_FRAME = 2
+    NFRAMES = HORIZON // STEPS_PER_FRAME + 1
+    cmap = plt.get_cmap("RdYlGn")
+
+    fig = plt.figure(figsize=(12, 7.5))
+    try: fig.canvas.manager.set_window_title("Agentic Digital Twin - live factory")
+    except Exception: pass
+    gs = gridspec.GridSpec(2, 2, height_ratios=[1.1, 1.0], hspace=0.35, wspace=0.22)
+    axR = fig.add_subplot(gs[0, :])
+    axA = fig.add_subplot(gs[1, 0])
+    axB = fig.add_subplot(gs[1, 1])
+    doneA = doneB = False
+
+    def draw_factory(ax, env, title):
+        ax.clear(); ax.set_xlim(0, 10); ax.set_ylim(0, 4.2); ax.axis("off")
+        s = env.stats
+        cost = env.total_cost()
+        ax.set_title(f"{title}\nCost {cost:,.0f}   failures {s['failures']}   "
+                     f"maintenances {s['maintenances']}", fontsize=11, loc="left")
+        for i, mach in enumerate(env.machines):
+            x = 1.1 + i * 1.95; y = 2.0
+            health = max(0.0, 1.0 - mach["p"])
+            ax.add_patch(Circle((x, y), 0.62, facecolor=cmap(health),
+                                edgecolor="black", linewidth=1.4, zorder=2))
+            label = "BUSY" if mach["busy"] > 0 else f"{health*100:3.0f}%"
+            ax.text(x, y, label, ha="center", va="center", fontsize=9,
+                    weight="bold", zorder=3)
+            ax.text(x, y - 1.0, f"M{i+1}: {mach['bearing'].replace('Bearing','B')}",
+                    ha="center", va="center", fontsize=8)
+            if mach["busy"] > 0 and mach.get("maint"):
+                ax.add_patch(Rectangle((x + 0.55, y + 0.55), 0.5, 0.5,
+                             facecolor="black", zorder=3))
+                ax.text(x + 0.8, y + 1.25, "CREW", ha="center", fontsize=7,
+                        weight="bold")
+            elif mach["busy"] > 0:
+                ax.text(x, y + 1.05, "FAILED", ha="center", fontsize=8,
+                        color="#c53030", weight="bold")
+
+    def draw_rul(ax):
+        ax.clear()
+        obs = envB._obs()
+        free = [((1 - o[0]) + o[1], i) for i, o in enumerate(obs) if not o[3]]
+        mi = max(free)[1] if free else 0
+        mach = envB.machines[mi]
+        x, t, m, sd = envB.curves[mach["bearing"]]
+        p = min(mach["p"], 1.0)
+        ax.plot(x, t, "--", color="#718096", lw=1.2, label="true RUL")
+        ax.plot(x, m, color="#2b6cb0", lw=1.8, label="twin prediction")
+        ax.fill_between(x, m - 2 * sd, m + 2 * sd, color="#2b6cb0", alpha=0.18,
+                        label="uncertainty (2 std)")
+        ax.axvline(p, color="#c53030", lw=1.6)
+        ax.text(min(p + 0.02, 0.85), 0.92, f"now: M{mi+1} {mach['bearing']}",
+                color="#c53030", fontsize=9)
+        ax.set_xlim(0, 1); ax.set_ylim(-0.03, 1.05)
+        ax.set_xlabel("life progressed (fraction)"); ax.set_ylabel("remaining useful life")
+        pm, ps, pt = envB._observe(mach)
+        ax.set_title(f"Live twin view - predicted RUL {pm:.2f} +- {2*ps:.2f}   "
+                     f"(true {pt:.2f})", fontsize=11, loc="left")
+        ax.legend(loc="upper right", fontsize=8, framealpha=0.9)
+
+    def update(frame):
+        nonlocal doneA, doneB
+        for _ in range(STEPS_PER_FRAME):
+            if not doneA:
+                obs, doneA = envA.step(run_to_failure(None, envA))
+            if not doneB:
+                obsB = envB._obs()
+                _, doneB = envB.step(polB(obsB, envB))
+        draw_rul(axR)
+        draw_factory(axA, envA, "Policy 1: run to failure")
+        draw_factory(axB, envB, "Policy 2: twin scheduler (agentic)")
+        if frame == NFRAMES - 1:
+            cA, cB = envA.total_cost(), envB.total_cost()
+            fig.suptitle(f"FINAL over {HORIZON} steps:   run-to-failure {cA:,.0f}  "
+                         f"({envA.stats['failures']} failures)   vs   twin scheduler "
+                         f"{cB:,.0f} ({envB.stats['failures']} failures)   ->   "
+                         f"{cA - cB:,.0f} saved", fontsize=12, weight="bold")
+        return []
+
+    print("dashboard: 5 machines, 1 crew, live twin. Close the window to exit.")
+    if preview:
+        import os
+        outdir = f"{ROOT}/dashboard_preview"
+        os.makedirs(outdir, exist_ok=True)
+        for f in range(NFRAMES):
+            update(f)
+            if f % 6 == 0 or f == NFRAMES - 1:
+                fig.savefig(f"{outdir}/frame_{f:03d}.png", dpi=90)
+        print(f"saved preview frames to dashboard_preview/ ({NFRAMES//6 + 1} frames)")
+    else:
+        ani = animation.FuncAnimation(fig, update, frames=NFRAMES,
+                                      interval=70, repeat=False)
+        plt.show()
+        fig.savefig(f"{ROOT}/demo_dashboard.png", dpi=130)
+        print("saved demo_dashboard.png"); _open_image(f"{ROOT}/demo_dashboard.png")
+
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "twin"
     if what == "twin":
         demo_twin(sys.argv[2] if len(sys.argv) > 2 else "Bearing1_4")
+    elif what == "dashboard":
+        demo_dashboard(preview="--preview" in sys.argv)
     else:
         demo_factory()
