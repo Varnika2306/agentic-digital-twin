@@ -1,0 +1,165 @@
+{
+ "physics_twin": {
+  "run_to_failure": {
+   "cost": {
+    "mean": 14957.5,
+    "std": 108.3
+   },
+   "downtime": {
+    "mean": 99.2,
+    "std": 2.2
+   },
+   "failures": {
+    "mean": 10.0,
+    "std": 0.0
+   },
+   "maintenances": {
+    "mean": 0.0,
+    "std": 0.0
+   },
+   "unnecessary": {
+    "mean": 0.0,
+    "std": 0.0
+   },
+   "production": {
+    "mean": 11408.5,
+    "std": 21.7
+   }
+  },
+  "fixed_interval": {
+   "cost": {
+    "mean": 6750.0,
+    "std": 0.0
+   },
+   "downtime": {
+    "mean": 75.0,
+    "std": 0.0
+   },
+   "failures": {
+    "mean": 0.0,
+    "std": 0.0
+   },
+   "maintenances": {
+    "mean": 15.0,
+    "std": 0.0
+   },
+   "unnecessary": {
+    "mean": 0.0,
+    "std": 0.0
+   },
+   "production": {
+    "mean": 11750.0,
+    "std": 0.0
+   }
+  },
+  "threshold": {
+   "cost": {
+    "mean": 7068.3,
+    "std": 854.3
+   },
+   "downtime": {
+    "mean": 72.1,
+    "std": 5.9
+   },
+   "failures": {
+    "mean": 0.9,
+    "std": 0.8
+   },
+   "maintenances": {
+    "mean": 12.9,
+    "std": 1.6
+   },
+   "unnecessary": {
+    "mean": 1.0,
+    "std": 1.0
+   },
+   "production": {
+    "mean": 11770.2,
+    "std": 62.6
+   }
+  },
+  "twin_scheduler": {
+   "cost": {
+    "mean": 7075.8,
+    "std": 547.0
+   },
+   "downtime": {
+    "mean": 77.5,
+    "std": 5.7
+   },
+   "failures": {
+    "mean": 0.1,
+    "std": 0.3
+   },
+   "maintenances": {
+    "mean": 15.4,
+    "std": 1.4
+   },
+   "unnecessary": {
+    "mean": 1.1,
+    "std": 1.1
+   },
+   "production": {
+    "mean": 11723.7,
+    "std": 56.9
+   }
+  }
+ },
+ "data_twin": {
+  "threshold": {
+   "cost": {
+    "mean": 8762.5,
+    "std": 976.7
+   },
+   "downtime": {
+    "mean": 87.5,
+    "std": 7.4
+   },
+   "failures": {
+    "mean": 1.4,
+    "std": 1.0
+   },
+   "maintenances": {
+    "mean": 14.9,
+    "std": 2.3
+   },
+   "unnecessary": {
+    "mean": 1.1,
+    "std": 1.0
+   },
+   "production": {
+    "mean": 11610.8,
+    "std": 76.9
+   }
+  },
+  "twin_scheduler": {
+   "cost": {
+    "mean": 8054.2,
+    "std": 711.9
+   },
+   "downtime": {
+    "mean": 89.0,
+    "std": 7.7
+   },
+   "failures": {
+    "mean": 0.0,
+    "std": 0.1
+   },
+   "maintenances": {
+    "mean": 17.9,
+    "std": 1.6
+   },
+   "unnecessary": {
+    "mean": 1.2,
+    "std": 1.0
+   },
+   "production": {
+    "mean": 11610.3,
+    "std": 77.5
+   }
+  }
+ },
+ "theta": 0.3,
+ "gate": 0.7,
+ "episodes": 60
+}
