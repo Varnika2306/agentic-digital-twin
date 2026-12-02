@@ -17,6 +17,9 @@ Demo 3 - interactive control-room dashboard (opens in the browser, fully offline
     python3 demo.py dashboard         # writes dashboard.html and opens it
 Pick what each machine replays, inject failures, move cost/crew sliders live,
 compare policies side by side, and read the coordinator's "Why?" explanations.
+Five policies in the dropdowns: run-to-failure, fixed interval, threshold,
+twin scheduler, and a trained RL agent (see results/RL_RESULTS.md for its
+honest evaluation - it beats run-to-failure but not the twin scheduler).
 Live version: https://varnika2306.github.io/agentic-digital-twin/
 
 Demo 4 - the same factories as an auto-playing matplotlib animation:

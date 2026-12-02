@@ -122,6 +122,11 @@ def demo_dashboard():
     import json, webbrowser
     payload = json.dumps(_build_dashboard_payload(), separators=(",", ":"))
     html = DASHBOARD_TEMPLATE.replace("/*__PAYLOAD__*/null", payload)
+    try:
+        with open(f"{ROOT}/results/rl_agent.json", encoding="utf-8") as rf:
+            html = html.replace("/*__RL_WEIGHTS__*/null", rf.read().strip())
+    except OSError:
+        pass  # RL agent weights not exported yet; the RL policy stays disabled
     path = f"{ROOT}/dashboard.html"
     with open(path, "w", encoding="utf-8") as f:
         f.write(html)
@@ -321,12 +326,12 @@ DASHBOARD_TEMPLATE = r'''<!DOCTYPE html>
 <main>
   <div class="factories">
     <div class="panel">
-      <h2>Policy 1: run to failure</h2>
+      <h2>Left: <select id="polA"></select></h2>
       <canvas id="facA" width="470" height="240"></canvas>
       <div class="counters" id="ctrA"></div>
     </div>
     <div class="panel">
-      <h2>Policy 2: twin scheduler (agentic)</h2>
+      <h2>Right: <select id="polB"></select></h2>
       <canvas id="facB" width="470" height="240"></canvas>
       <div class="counters" id="ctrB"></div>
     </div>
@@ -335,7 +340,7 @@ DASHBOARD_TEMPLATE = r'''<!DOCTYPE html>
   <div class="panel" id="twin">
     <h2>Live twin view
       <span class="hint">follows
-        <select id="watch"></select> on the twin-scheduler side
+        <select id="watch"></select> on the right panel
       </span>
     </h2>
     <canvas id="twincv" width="1100" height="250"></canvas>
@@ -440,12 +445,61 @@ function twinSchedulerAction(obs, gate){
   }
   return best < 0 ? [] : [best];
 }
+
+var RLW = /*__RL_WEIGHTS__*/null;
+function rlForward(x){
+  function dense(x, W, b, relu){
+    var out = new Array(W.length);
+    for (var i=0;i<W.length;i++){
+      var s = b[i], row = W[i];
+      for (var j=0;j<row.length;j++) s += row[j]*x[j];
+      out[i] = (relu && s < 0) ? 0 : s;
+    }
+    return out;
+  }
+  var h1 = dense(x, RLW.W1, RLW.b1, true);
+  var h2 = dense(h1, RLW.W2, RLW.b2, true);
+  return dense(h2, RLW.W3, RLW.b3, false);
+}
+function rlAction(env){
+  var obs = env._obs(), x = [];
+  for (var i=0;i<obs.length;i++){
+    var o = obs[i];
+    x.push(o[0], o[1], Math.min(o[2], 200)/200.0, o[3] ? 1.0 : 0.0);
+  }
+  var crewsFree = env.crews - env.machines.filter(function(m){return m.busy>0 && m.maint;}).length;
+  x.push(env.crews/3.0, env.costFail/3000.0, crewsFree/3.0);
+  var q = rlForward(x);
+  var best = 0, bestQ = -1e18;
+  for (var a=0;a<q.length;a++){
+    if (a > 0 && env.machines[a-1].busy !== 0) continue;
+    if (q[a] > bestQ){ bestQ = q[a]; best = a; }
+  }
+  return best === 0 ? [] : [best];
+}
+function policyAction(name, env){
+  var obs = env._obs();
+  if (name === "fixed"){
+    var a = [];
+    for (var i=0;i<obs.length;i++) if (!obs[i][3] && obs[i][2] >= 60) a.push(i);
+    return a;
+  }
+  if (name === "threshold"){
+    var a = [];
+    for (var i=0;i<obs.length;i++) if (!obs[i][3] && obs[i][0] < 0.3) a.push(i);
+    return a;
+  }
+  if (name === "sched") return twinSchedulerAction(obs, env.gate);
+  if (name === "rl") return rlAction(env);
+  return [];
+}
 /*__SIMCORE_END__*/
 </script>
 <script>
 (function(){
   var envA, envB, timer = null, doneA = false, doneB = false;
   var SEED = 100, BASE_TICK = 180;
+  var POLICY_NAMES = { rtf:"run to failure", fixed:"fixed interval (60 steps)", threshold:"threshold (RUL below 30%)", sched:"twin scheduler (agentic)", rl:"RL agent (learned)" };
 
   function $(id){ return document.getElementById(id); }
   function fmt(n){ return n.toLocaleString("en-US", {maximumFractionDigits:0}); }
@@ -534,26 +588,38 @@ function twinSchedulerAction(obs, gate){
     while (log.children.length > 8) log.removeChild(log.lastChild);
   }
 
-  function tick(){
-    if (!doneA){ var rA = envA.step([]); doneA = rA[1]; }
-    if (!doneB){
-      var obs = envB._obs();
-      var act = twinSchedulerAction(obs, envB.gate);
-      if (act.length){
-        var i = act[0], m = envB.machines[i];
-        var crewsFree = envB.crews - envB.machines.filter(function(mm){return mm.busy>0 && mm.maint;}).length;
-        var starts = crewsFree > 0 && m.busy === 0;
-        var risk = (1-obs[i][0]) + obs[i][1];
-        var others = obs.map(function(o,k){ return {k:k, r:(1-o[0])+o[1], busy:o[3]}; })
-                        .filter(function(o){ return o.k!==i && !o.busy; })
-                        .sort(function(a,b){ return b.r-a.r; });
-        var nxt = others.length ? " next highest: M"+(others[0].k+1)+" at "+Math.round(others[0].r*100)+"%" : "";
-        if (starts) logWhy("<b>Step "+envB.step_i+":</b> crew to <b>M"+(i+1)+" ("+m.bearing.replace("Bearing","B")+")</b> - predicted RUL "+
-               Math.round(obs[i][0]*100)+"% +- "+Math.round(obs[i][1]*100)+"%, risk "+Math.round(risk*100)+"% &gt; gate "+Math.round(envB.gate*100)+"%."+nxt);
-        else if (m.busy === 0) logWhy("Step "+envB.step_i+": M"+(i+1)+" needs the crew (risk "+Math.round(risk*100)+"%) but it is busy - waiting, wear continues.");
-      }
-      var rB = envB.step(act); doneB = rB[1];
+  function whyText(pol, env, obs, act){
+    var i = act[0], m = env.machines[i];
+    var crewsFree = env.crews - env.machines.filter(function(mm){return mm.busy>0 && mm.maint;}).length;
+    var starts = crewsFree > 0 && m.busy === 0;
+    var risk = (1-obs[i][0]) + obs[i][1];
+    var rul = "predicted RUL "+Math.round(obs[i][0]*100)+"% +- "+Math.round(obs[i][1]*100)+"%";
+    if (pol === "sched"){
+      if (starts) return "<b>Step "+env.step_i+":</b> scheduler sends crew to <b>M"+(i+1)+" ("+m.bearing.replace("Bearing","B")+")</b> - "+rul+", risk "+Math.round(risk*100)+"% &gt; gate "+Math.round(env.gate*100)+"%.";
+      if (m.busy === 0) return "Step "+env.step_i+": M"+(i+1)+" needs the crew (risk "+Math.round(risk*100)+"%) but it is busy - waiting, wear continues.";
     }
+    if (pol === "rl"){
+      if (starts) return "<b>Step "+env.step_i+":</b> RL agent sends crew to <b>M"+(i+1)+" ("+m.bearing.replace("Bearing","B")+")</b> - "+rul+". Its learned Q-values ranked this dispatch highest.";
+      if (m.busy === 0) return "Step "+env.step_i+": RL agent wants M"+(i+1)+" but the crew is busy - waiting.";
+    }
+    if (pol === "threshold") return starts ? "<b>Step "+env.step_i+":</b> threshold rule: <b>M"+(i+1)+"</b> dropped below 30% predicted RUL ("+rul+")." : null;
+    if (pol === "fixed") return starts ? "<b>Step "+env.step_i+":</b> fixed interval: <b>M"+(i+1)+"</b> is due ("+obs[i][2]+" steps since last fix)." : null;
+    return null;
+  }
+
+  function stepSide(env, pol){
+    var obs = env._obs();
+    var act = policyAction(pol, env);
+    if (act.length){
+      var msg = whyText(pol, env, obs, act);
+      if (msg) logWhy(msg);
+    }
+    return env.step(act);
+  }
+
+  function tick(){
+    if (!doneA){ var rA = stepSide(envA, $("polA").value); doneA = rA[1]; }
+    if (!doneB){ var rB = stepSide(envB, $("polB").value); doneB = rB[1]; }
     drawFactory("facA", envA); drawFactory("facB", envB);
     counters("ctrA", envA); counters("ctrB", envB);
     drawTwin();
@@ -561,10 +627,12 @@ function twinSchedulerAction(obs, gate){
     if (doneA && doneB){
       pause();
       var cA = envA.totalCost(), cB = envB.totalCost();
+      var nA = POLICY_NAMES[$("polA").value], nB = POLICY_NAMES[$("polB").value];
       var v = $("verdict");
       v.style.display = "block";
-      v.style.background = cB < cA ? "#38a169" : "#c53030";
-      v.textContent = "FINAL over "+HORIZON+" steps:  run-to-failure "+fmt(cA)+" ("+envA.stats.failures+" failures)   vs   twin scheduler "+fmt(cB)+" ("+envB.stats.failures+" failures)   ->   "+fmt(cA-cB)+" saved";
+      v.style.background = cB <= cA ? "#38a169" : "#c53030";
+      var lead = cB < cA ? nB+" saves "+fmt(cA-cB)+" vs "+nA : (cB > cA ? nA+" saves "+fmt(cB-cA)+" vs "+nB : "exact tie");
+      v.textContent = "FINAL over "+HORIZON+" steps:  "+nA+" "+fmt(cA)+" ("+envA.stats.failures+" failures)   vs   "+nB+" "+fmt(cB)+" ("+envB.stats.failures+" failures)   ->   "+lead;
     }
   }
 
@@ -615,6 +683,12 @@ function twinSchedulerAction(obs, gate){
     var wopts = "";
     for (i=0;i<N_MACHINES;i++) wopts += "<option value=\""+i+"\">M"+(i+1)+"</option>";
     $("watch").innerHTML = wopts;
+    var popts = "";
+    Object.keys(POLICY_NAMES).forEach(function(k){
+      popts += "<option value=\""+k+"\""+(k==="rl" && !RLW ? " disabled" : "")+">"+POLICY_NAMES[k]+"</option>";
+    });
+    $("polA").innerHTML = popts; $("polB").innerHTML = popts;
+    $("polA").value = "rtf"; $("polB").value = "sched";
   }
 
   $("play").onclick = play;
@@ -640,6 +714,7 @@ function twinSchedulerAction(obs, gate){
 </script>
 </body>
 </html>
+
 '''
 
 if __name__ == "__main__":
