@@ -305,6 +305,13 @@ DASHBOARD_TEMPLATE = r'''<!DOCTYPE html>
   #whylog div { border-bottom:1px dashed var(--line); padding:2px 0; }
   #whylog div:last-child { border-bottom:none; }
   .hint { color:var(--muted); font-size:12px; }
+  #alerts { margin-bottom:14px; }
+  #alertlog { font-size:12.5px; line-height:1.5; max-height:110px; overflow-y:auto; }
+  #alertlog div { border-bottom:1px dashed var(--line); padding:2px 0; }
+  #alertlog div:last-child { border-bottom:none; }
+  #alertlog .amber { border-left:4px solid #d69e2e; padding-left:6px; }
+  #alertlog .red { border-left:4px solid #c53030; padding-left:6px; }
+  #alertbadge { font-size:12px; font-weight:600; color:#c53030; }
   #chat { margin-top:14px; }
   #chips { display:flex; gap:6px; flex-wrap:wrap; margin:4px 0 8px; }
   #chips button { font-size:12px; padding:3px 10px; border-radius:12px; }
@@ -334,6 +341,11 @@ DASHBOARD_TEMPLATE = r'''<!DOCTYPE html>
   <span class="hint">sliders apply live</span>
 </div>
 <main>
+  <div class="panel" id="alerts">
+    <h2>Early warnings <span class="hint">- the twin flags trouble before failure: accelerating wear, spiking uncertainty, rising risk. Amber = watch, red = act.</span> <span id="alertbadge"></span></h2>
+    <div id="alertlog"><div class="hint">No warnings yet. The twin watches all 10 machines (both panels) every tick.</div></div>
+  </div>
+
   <div class="factories">
     <div class="panel">
       <h2>Left: <select id="polA"></select></h2>
@@ -542,6 +554,11 @@ function policyAction(name, env){
       ctx.beginPath(); ctx.arc(x, y, 30, 0, 2*Math.PI);
       ctx.fillStyle = healthColor(health); ctx.fill();
       ctx.lineWidth = 1.5; ctx.strokeStyle = "#1a202c"; ctx.stroke();
+      if (env.alertRing && env.alertRing[i]){
+        ctx.beginPath(); ctx.arc(x, y, 36, 0, 2*Math.PI);
+        ctx.lineWidth = 3; ctx.strokeStyle = env.alertRing[i] === "red" ? "#c53030" : "#d69e2e"; ctx.stroke();
+        ctx.lineWidth = 1.5;
+      }
       ctx.fillStyle = "#1a202c"; ctx.font = "bold 12px sans-serif";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(m.busy>0 ? "BUSY" : Math.round(health*100)+"%", x, y);
@@ -653,9 +670,56 @@ function policyAction(name, env){
     return env.step(act);
   }
 
+  /* ---- early fault / anomaly alerts (feature: early warnings) ---- */
+  var alertCount = 0;
+  function logAlert(cls, html){
+    var log = $("alertlog");
+    if (log.firstChild && log.firstChild.textContent.indexOf("No warnings") === 0) log.innerHTML = "";
+    var d = document.createElement("div"); d.className = cls; d.innerHTML = html;
+    log.insertBefore(d, log.firstChild);
+    while (log.children.length > 10) log.removeChild(log.lastChild);
+    alertCount++;
+    $("alertbadge").textContent = alertCount + " this run";
+  }
+  function checkAlerts(env, tag){
+    if (!env.alertHist){ env.alertHist = [[],[],[],[],[]]; env.alertFired = {}; env.alertRing = [null,null,null,null,null]; env.prevSince = [0,0,0,0,0]; }
+    var obs = env._obs();
+    for (var i=0;i<obs.length;i++){
+      var o = obs[i], h = env.alertHist[i];
+      if (o[2] < env.prevSince[i]){ env.alertFired[i] = {}; h.length = 0; }  // machine was replaced: reset its alert memory
+      env.prevSince[i] = o[2];
+      h.push(o[0]); if (h.length > 21) h.shift();
+      env.alertRing[i] = null;
+      if (o[3]) continue;  // busy: mid fix/repair, no alert
+      var fired = env.alertFired[i], risk = (1-o[0]) + o[1];
+      if (risk > 0.55){
+        env.alertRing[i] = "red";
+        if (!fired.risk){
+          fired.risk = true;
+          logAlert("red", "<b>Step "+env.step_i+" ("+tag+"):</b> <b>M"+(i+1)+"</b> risk is high - predicted RUL "+Math.round(o[0]*100)+"% +- "+Math.round(o[1]*100)+"% (risk "+Math.round(risk*100)+"%). Failure is close; the crew should go now.");
+        }
+      } else {
+        if (h.length === 21 && h[0] - o[0] > 0.12){
+          env.alertRing[i] = "amber";
+          if (!fired.drop){
+            fired.drop = true;
+            logAlert("amber", "<b>Step "+env.step_i+" ("+tag+"):</b> <b>M"+(i+1)+"</b>'s predicted RUL dropped "+Math.round((h[0]-o[0])*100)+"% in 20 ticks - its wear is accelerating faster than a normal curve. Watch it.");
+          }
+        }
+        if (o[1] > 0.10){
+          env.alertRing[i] = env.alertRing[i] || "amber";
+          if (!fired.unc){
+            fired.unc = true;
+            logAlert("amber", "<b>Step "+env.step_i+" ("+tag+"):</b> the twin is unusually unsure about <b>M"+(i+1)+"</b> (+-"+Math.round(o[1]*200)+"%). Uncertainty this high often comes just before a fast drop.");
+          }
+        }
+      }
+    }
+  }
+
   function tick(){
-    if (!doneA){ var rA = stepSide(envA, $("polA").value, "A"); doneA = rA[1]; }
-    if (!doneB){ var rB = stepSide(envB, $("polB").value, "B"); doneB = rB[1]; }
+    if (!doneA){ var rA = stepSide(envA, $("polA").value, "A"); doneA = rA[1]; checkAlerts(envA, "left"); }
+    if (!doneB){ var rB = stepSide(envB, $("polB").value, "B"); doneB = rB[1]; checkAlerts(envB, "right"); }
     drawFactory("facA", envA); drawFactory("facB", envB);
     counters("ctrA", envA); counters("ctrB", envB);
     drawTwin();
@@ -697,6 +761,8 @@ function policyAction(name, env){
     doneA = doneB = false;
     $("verdict").style.display = "none";
     $("whylog").innerHTML = "<div>No dispatches yet. Press Play.</div>";
+    alertCount = 0; $("alertbadge").textContent = "";
+    $("alertlog").innerHTML = "<div class=\"hint\">No warnings yet. The twin watches all 10 machines (both panels) every tick.</div>";
     drawFactory("facA", envA); drawFactory("facB", envB);
     counters("ctrA", envA); counters("ctrB", envB);
     drawTwin();
@@ -801,6 +867,13 @@ function policyAction(name, env){
       return "Crews do the fixing. One crew handles one machine at a time; a fix takes 5 ticks, a failure repair takes 10. Use the <b>crews</b> slider (1-3) or say <b>send crew to M2</b>.";
     if (/uncertain|shaded|band|std/.test(t))
       return "The shaded band is the twin's uncertainty (2 standard deviations). The twin scheduler adds the uncertainty to its risk score, so it fixes early exactly when the twin is unsure - that's the 'agentic' part.";
+    if (/alert|warning|anomal|trouble|problem|wrong/.test(t)){
+      var lastA = $("alertlog").firstChild;
+      var txt = lastA ? lastA.textContent : "";
+      if (!txt || txt.indexOf("No warnings") === 0)
+        return "No warnings right now. I flag three kinds of early trouble: accelerating wear (predicted RUL dropping fast), spiking uncertainty, and high failure risk - amber means watch, red means act.";
+      return "Latest warning: " + txt;
+    }
     if (/help|what can you|commands/.test(t))
       return "I can <b>answer questions</b> (twin, RUL, policies, RL training, data, costs) and <b>take orders</b>: \"break machine 3\", \"send crew to M2\", \"switch to RL agent\", \"use threshold on the left\", \"pause\", \"play\", \"reset\", \"go faster\".";
     return "I'm a simple rule-based bot and didn't catch that. Try one of the suggestion chips, or say <b>help</b> to see what I understand.";
