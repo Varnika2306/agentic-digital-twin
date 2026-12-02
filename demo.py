@@ -305,6 +305,16 @@ DASHBOARD_TEMPLATE = r'''<!DOCTYPE html>
   #whylog div { border-bottom:1px dashed var(--line); padding:2px 0; }
   #whylog div:last-child { border-bottom:none; }
   .hint { color:var(--muted); font-size:12px; }
+  #chat { margin-top:14px; }
+  #chips { display:flex; gap:6px; flex-wrap:wrap; margin:4px 0 8px; }
+  #chips button { font-size:12px; padding:3px 10px; border-radius:12px; }
+  #chatlog { font-size:13px; line-height:1.5; max-height:180px; overflow-y:auto; background:#f7fafc; border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+  #chatlog .msg { border-bottom:1px dashed var(--line); padding:3px 0; }
+  #chatlog .msg:last-child { border-bottom:none; }
+  #chatlog .msg.user { color:var(--accent); }
+  #chatlog .msg.bot b { color:var(--ink); }
+  #chatrow { display:flex; gap:8px; margin-top:8px; }
+  #chatin { flex:1; font:inherit; font-size:13px; padding:6px 10px; border:1px solid var(--line); border-radius:6px; }
 </style>
 </head>
 <body>
@@ -355,6 +365,16 @@ DASHBOARD_TEMPLATE = r'''<!DOCTYPE html>
   <div class="panel" id="why">
     <h2>Why? <span class="hint">- the coordinator explains each crew dispatch</span></h2>
     <div id="whylog"><div>No dispatches yet. Press Play.</div></div>
+  </div>
+
+  <div class="panel" id="chat">
+    <h2>Ask the control room <span class="hint">- ask questions, or tell it what to do: "break machine 3", "send crew to M2", "switch to RL agent"</span></h2>
+    <div id="chips"></div>
+    <div id="chatlog"><div class="msg bot">Hi! I run this dashboard. Ask me anything about the twin, the policies or the RL agent - or give me an order, like "break machine 3".</div></div>
+    <div id="chatrow">
+      <input id="chatin" type="text" placeholder="type a question or a command..." autocomplete="off">
+      <button id="chatsend" class="primary">Send</button>
+    </div>
   </div>
 </main>
 
@@ -588,6 +608,7 @@ function policyAction(name, env){
     while (log.children.length > 8) log.removeChild(log.lastChild);
   }
 
+  var lastWaitKey = "";
   function whyText(pol, env, obs, act){
     var i = act[0], m = env.machines[i];
     var crewsFree = env.crews - env.machines.filter(function(mm){return mm.busy>0 && mm.maint;}).length;
@@ -596,7 +617,12 @@ function policyAction(name, env){
     var rul = "predicted RUL "+Math.round(obs[i][0]*100)+"% +- "+Math.round(obs[i][1]*100)+"%";
     if (pol === "sched"){
       if (starts) return "<b>Step "+env.step_i+":</b> scheduler sends crew to <b>M"+(i+1)+" ("+m.bearing.replace("Bearing","B")+")</b> - "+rul+", risk "+Math.round(risk*100)+"% &gt; gate "+Math.round(env.gate*100)+"%.";
-      if (m.busy === 0) return "Step "+env.step_i+": M"+(i+1)+" needs the crew (risk "+Math.round(risk*100)+"%) but it is busy - waiting, wear continues.";
+      if (m.busy === 0){
+        var key = pol + "-" + i;
+        if (key === lastWaitKey) return null;
+        lastWaitKey = key;
+        return "Step "+env.step_i+": M"+(i+1)+" needs the crew (risk "+Math.round(risk*100)+"%) but it is busy - waiting, wear continues.";
+      }
     }
     if (pol === "rl"){
       if (starts) return "<b>Step "+env.step_i+":</b> RL agent sends crew to <b>M"+(i+1)+" ("+m.bearing.replace("Bearing","B")+")</b> - "+rul+". Its learned Q-values ranked this dispatch highest.";
@@ -607,9 +633,19 @@ function policyAction(name, env){
     return null;
   }
 
-  function stepSide(env, pol){
+  function stepSide(env, pol, side){
     var obs = env._obs();
     var act = policyAction(pol, env);
+    var extra = manualOrders[side];
+    if (extra.length){
+      extra.forEach(function(i){
+        if (act.indexOf(i) < 0 && !obs[i][3]){
+          act.push(i);
+          logWhy("<b>Step "+env.step_i+":</b> manual order - crew to <b>M"+(i+1)+"</b> (sent by you, not the policy).");
+        }
+      });
+      manualOrders[side] = [];
+    }
     if (act.length){
       var msg = whyText(pol, env, obs, act);
       if (msg) logWhy(msg);
@@ -618,8 +654,8 @@ function policyAction(name, env){
   }
 
   function tick(){
-    if (!doneA){ var rA = stepSide(envA, $("polA").value); doneA = rA[1]; }
-    if (!doneB){ var rB = stepSide(envB, $("polB").value); doneB = rB[1]; }
+    if (!doneA){ var rA = stepSide(envA, $("polA").value, "A"); doneA = rA[1]; }
+    if (!doneB){ var rB = stepSide(envB, $("polB").value, "B"); doneB = rB[1]; }
     drawFactory("facA", envA); drawFactory("facB", envB);
     counters("ctrA", envA); counters("ctrB", envB);
     drawTwin();
@@ -691,6 +727,99 @@ function policyAction(name, env){
     $("polA").value = "rtf"; $("polB").value = "sched";
   }
 
+  /* ---- control-room chat: rule-based intents, fully offline ---- */
+  var manualOrders = { A: [], B: [] };  // machine indices queued by chat/click, applied each tick
+
+  function chatSay(cls, html){
+    var log = $("chatlog");
+    var d = document.createElement("div"); d.className = "msg " + cls; d.innerHTML = html;
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+    while (log.children.length > 40) log.removeChild(log.firstChild);
+  }
+
+  function machineNum(text){
+    var m = text.match(/m(?:achine)?\s*#?\s*([1-5])\b/) || text.match(/\b([1-5])\b/);
+    return m ? parseInt(m[1], 10) - 1 : -1;
+  }
+
+  function chatReply(raw){
+    var t = raw.toLowerCase().trim();
+    var mi = machineNum(t);
+    /* commands */
+    if (/\b(break|fail|kill|crash|inject)\b/.test(t) && /mach|m[1-5]\b|[1-5]/.test(t)){
+      if (mi < 0) return "Which machine? Say for example <b>break machine 3</b>.";
+      [envA, envB].forEach(function(env){
+        var m = env.machines[mi];
+        if (m.busy === 0){ m.p = 1.0; }
+      });
+      return "Done - <b>M"+(mi+1)+"</b> just failed on both panels (its wear jumped to 100%). Watch the policies react differently.";
+    }
+    if (/send|dispatch|fix|repair|maintain|crew/.test(t) && /mach|m[1-5]\b|crew/.test(t) && mi >= 0){
+      manualOrders.A.push(mi); manualOrders.B.push(mi);
+      return "Order queued: crew to <b>M"+(mi+1)+"</b> on both panels at the next tick (if a crew is free and the machine isn't already down).";
+    }
+    if (/switch|use|change|set/.test(t) && /policy|agent|sched|rl|threshold|fixed|run.?to.?fail/.test(t)){
+      var target = /\brl\b|reinforce|learned|learn/.test(t) ? "rl"
+        : /sched|agentic|twin/.test(t) ? "sched"
+        : /threshold/.test(t) ? "threshold"
+        : /fixed|interval/.test(t) ? "fixed"
+        : /run.?to.?fail|rtf|nothing/.test(t) ? "rtf" : null;
+      if (!target) return "Which policy? I know: <b>run to failure</b>, <b>fixed interval</b>, <b>threshold</b>, <b>twin scheduler</b>, <b>RL agent</b>.";
+      var side = /left/.test(t) ? "polA" : "polB";
+      $(side).value = target;
+      return "Switched the <b>"+(side==="polA"?"left":"right")+"</b> panel to <b>"+POLICY_NAMES[target]+"</b>. Applies from the next tick - compare the costs when the run ends.";
+    }
+    if (/\b(play|start|run|go|resume)\b/.test(t) && !/policy|agent/.test(t)){ play(); return "Running. Say <b>pause</b> to freeze it."; }
+    if (/\b(pause|stop|freeze|halt|wait)\b/.test(t)){ pause(); return "Paused. Say <b>play</b> to continue."; }
+    if (/\b(reset|restart|again)\b/.test(t)){ reset(); return "Reset - same factory, fresh run. Press Play."; }
+    if (/fast|speed/.test(t)){
+      $("speed").value = 4; $("speed").oninput();
+      return "Speed set to 4x.";
+    }
+    if (/slow/.test(t)){ $("speed").value = 0.5; $("speed").oninput(); return "Slowed to 0.5x."; }
+    /* questions */
+    if (/who (is|are)|your name|made you/.test(t))
+      return "I'm the control-room assistant built into this dashboard - a small rule-based bot, no cloud, no API key. I understand a fixed set of commands and questions about the project.";
+    if (/what is (a |the )?(digital )?twin|digital twin/.test(t))
+      return "A <b>digital twin</b> is a computer model that mirrors each real machine. Here, a neural network was trained on real vibration data from 17 FEMTO/PRONOSTIA bearings, so for each machine it predicts the remaining useful life (RUL) plus how uncertain it is. The factory simulator then replays those real failure curves while the twin watches - exactly like the demo on the left.";
+    if (/rul|remaining useful life/.test(t))
+      return "<b>RUL</b> = remaining useful life: how much life a machine has left, as a fraction (100% = new, 0% = failed). The blue line in the twin view is the twin's prediction, the grey dashes are the truth (we see it only because this is a replay), and the shaded band is the twin's uncertainty.";
+    if (/which policy|best policy|who.*win|compare/.test(t))
+      return "Honest answer from 60 fresh test runs per policy: <b>fixed interval</b> (fix every 60 steps) is cheapest at 6,750 with zero failures - with 5 machines and cheap fixes, being generous with maintenance wins. The <b>twin scheduler</b> is the best condition-based policy (11,300). The <b>RL agent</b> (14,100) beats doing nothing (15,000) but not the scheduler. That's a real research finding, not a bug.";
+    if (/how.*(rl|agent).*(train|learn|work)|train.*(rl|agent)|reinforcement/.test(t))
+      return "The <b>RL agent</b> is a small deep Q-network: 23 inputs (each machine's predicted RUL, uncertainty, age, busy flag, plus crew/cost context), 6 actions (idle, or send the crew to one machine). It played 1,200 simulated factories with random settings, getting rewarded for low cost, and its per-episode cost fell from ~38k to ~15k. It only ever saw the twin's predictions, never the truth.";
+    if (/why.*(crew|dispatch|send)|last (decision|action|dispatch)/.test(t)){
+      var last = $("whylog").firstChild;
+      return last ? "Latest dispatch: " + last.textContent : "No dispatches yet this run.";
+    }
+    if (/what.*(data|dataset)|femto|pronostia|bearing/.test(t) && !mi)
+      return "The twin was trained on the <b>FEMTO/PRONOSTIA</b> dataset: real vibration recordings of 17 bearings run to failure. Features are cached in data/features.csv, and every machine here replays one of those real failure curves.";
+    if (/cost|expensive|slider/.test(t))
+      return "Costs: a failure costs the <b>failure cost</b> slider value (default 1000), a planned fix costs 200, and every tick a machine is down costs 50. The verdict bar at the end totals each panel. Move the sliders mid-run to test what-ifs.";
+    if (/crew/.test(t))
+      return "Crews do the fixing. One crew handles one machine at a time; a fix takes 5 ticks, a failure repair takes 10. Use the <b>crews</b> slider (1-3) or say <b>send crew to M2</b>.";
+    if (/uncertain|shaded|band|std/.test(t))
+      return "The shaded band is the twin's uncertainty (2 standard deviations). The twin scheduler adds the uncertainty to its risk score, so it fixes early exactly when the twin is unsure - that's the 'agentic' part.";
+    if (/help|what can you|commands/.test(t))
+      return "I can <b>answer questions</b> (twin, RUL, policies, RL training, data, costs) and <b>take orders</b>: \"break machine 3\", \"send crew to M2\", \"switch to RL agent\", \"use threshold on the left\", \"pause\", \"play\", \"reset\", \"go faster\".";
+    return "I'm a simple rule-based bot and didn't catch that. Try one of the suggestion chips, or say <b>help</b> to see what I understand.";
+  }
+
+  function chatSend(text){
+    text = (text || $("chatin").value).trim();
+    if (!text) return;
+    chatSay("user", "<b>you:</b> " + text.replace(/</g,"&lt;"));
+    $("chatin").value = "";
+    chatSay("bot", "<b>control room:</b> " + chatReply(text));
+  }
+
+  var CHIPS = ["which policy is best?", "what is a digital twin?", "how was the RL agent trained?", "break machine 3", "send crew to M2", "switch to RL agent", "help"];
+  $("chips").innerHTML = CHIPS.map(function(c){ return "<button type=\"button\">"+c+"</button>"; }).join("");
+  Array.from($("chips").children).forEach(function(b){ b.onclick = function(){ chatSend(b.textContent); }; });
+  $("chatsend").onclick = function(){ chatSend(); };
+  $("chatin").onkeydown = function(e){ if (e.key === "Enter") chatSend(); };
+
   $("play").onclick = play;
   $("pause").onclick = pause;
   $("reset").onclick = reset;
@@ -714,7 +843,6 @@ function policyAction(name, env){
 </script>
 </body>
 </html>
-
 '''
 
 if __name__ == "__main__":
