@@ -2,7 +2,8 @@
 Runs in seconds from cached features + pretrained weights.
   python3 demo.py twin [Bearing1_4]   -> live twin inference on a held-out bearing, saves demo_rul.png
   python3 demo.py factory             -> live factory simulation, 4 policies compared, saves demo_factory.png
-  python3 demo.py dashboard           -> live visual: twin RUL view + run-to-failure vs twin scheduler
+  python3 demo.py dashboard           -> interactive dashboard (opens in browser, offline)
+  python3 demo.py movie               -> animated version: twin RUL view + both factories
 """
 import sys, os, json
 import numpy as np
@@ -95,8 +96,49 @@ def demo_factory():
 
 
 
-def demo_dashboard(preview=False):
-    """Live visual dashboard: twin RUL view + two factories side by side
+def _build_dashboard_payload():
+    """Resample every cached twin curve onto a uniform life-progress grid and
+    pack it with the tuned scheduler gate for the HTML dashboard."""
+    import json
+    import numpy as np
+    d = dict(np.load(f"{ROOT}/results/predictions_physics.npz"))
+    tuned = json.load(open(f"{ROOT}/results/tuned.json"))
+    bearings = sorted({k.split("__")[0] for k in d if k.endswith("__true")})
+    N = 201
+    curves = {}
+    for b in bearings:
+        t = d[f"{b}__true"].astype(float); m = d[f"{b}__mean"].astype(float); sd = d[f"{b}__std"].astype(float)
+        xo = np.linspace(0, 1, len(t)); xn = np.linspace(0, 1, N)
+        curves[b] = {"x": [round(v, 6) for v in xn],
+                     "t": [round(float(v), 6) for v in np.interp(xn, xo, t)],
+                     "m": [round(float(v), 6) for v in np.interp(xn, xo, m)],
+                     "s": [round(float(v), 6) for v in np.interp(xn, xo, sd)]}
+    return {"bearings": bearings, "curves": curves, "gate": tuned["gate"]}
+
+
+def demo_dashboard():
+    """Interactive offline dashboard: writes dashboard.html (sim + twin curves
+    embedded, no network, no installs) and opens it in the default browser."""
+    import json, webbrowser
+    payload = json.dumps(_build_dashboard_payload(), separators=(",", ":"))
+    html = DASHBOARD_TEMPLATE.replace("/*__PAYLOAD__*/null", payload)
+    path = f"{ROOT}/dashboard.html"
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(html)
+    print("saved dashboard.html - opening it in your browser")
+    print("(if it does not open, double-click dashboard.html in this folder)")
+    try:
+        if os.name == "nt":
+            os.startfile(path)  # type: ignore[attr-defined]
+        else:
+            from pathlib import Path
+            webbrowser.open(Path(path).as_uri())
+    except Exception:
+        pass
+
+
+def demo_movie(preview=False, target_seconds=50.0):
+    """Animated matplotlib movie: twin RUL view + two factories side by side
     (run-to-failure vs twin scheduler), machines green->red, crew, costs."""
     import json
     import matplotlib
@@ -203,17 +245,413 @@ def demo_dashboard(preview=False):
                 fig.savefig(f"{outdir}/frame_{f:03d}.png", dpi=90)
         print(f"saved preview frames to dashboard_preview/ ({NFRAMES//6 + 1} frames)")
     else:
-        ani = animation.FuncAnimation(fig, update, frames=NFRAMES,
-                                      interval=70, repeat=False)
-        plt.show()
+        import time
+        plt.ion()
+        fig.show()
+        fig.canvas.flush_events()
+        per_frame = target_seconds / NFRAMES  # pace the loop so she can talk over it
+        for f in range(NFRAMES):
+            if not plt.fignum_exists(fig.number):
+                break                       # she closed the window early
+            update(f)
+            fig.canvas.draw_idle()
+            fig.canvas.flush_events()
+            time.sleep(per_frame)
+        plt.ioff()
+        if plt.fignum_exists(fig.number):
+            print("done - the final summary stays on screen; close the window when ready")
+            plt.show()                      # block on the final verdict frame
         fig.savefig(f"{ROOT}/demo_dashboard.png", dpi=130)
         print("saved demo_dashboard.png"); _open_image(f"{ROOT}/demo_dashboard.png")
+
+DASHBOARD_TEMPLATE = r'''<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agentic Digital Twin - Factory Dashboard</title>
+<style>
+  :root { --ink:#1a202c; --muted:#718096; --line:#e2e8f0; --accent:#2b6cb0; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", system-ui, Arial, sans-serif; margin:0; background:#f7fafc; color:var(--ink); }
+  header { background:#1a202c; color:#fff; padding:10px 18px; display:flex; align-items:baseline; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; font-weight:600; }
+  header .sub { color:#a0aec0; font-size:12.5px; }
+  #verdict { display:none; background:#38a169; color:#fff; padding:8px 18px; font-weight:600; font-size:14.5px; }
+  .bar { display:flex; gap:18px; align-items:center; padding:10px 18px; background:#fff; border-bottom:1px solid var(--line); flex-wrap:wrap; font-size:13px; }
+  button { font:inherit; padding:6px 14px; border:1px solid var(--line); border-radius:6px; background:#edf2f7; cursor:pointer; }
+  button:hover { background:#e2e8f0; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .ctl { display:flex; align-items:center; gap:6px; }
+  .ctl b { min-width:34px; text-align:right; font-weight:600; }
+  main { padding:12px 18px 24px; max-width:1180px; margin:0 auto; }
+  .factories { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .panel h2 { margin:0 0 4px; font-size:14px; }
+  .counters { display:flex; gap:14px; font-size:12.5px; color:var(--muted); margin-top:2px; }
+  .counters b { color:var(--ink); }
+  canvas { display:block; width:100%; }
+  #setup { margin-top:14px; }
+  #setup table { border-collapse:collapse; font-size:12.5px; }
+  #setup td, #setup th { padding:3px 8px; text-align:left; }
+  #setup th { color:var(--muted); font-weight:600; }
+  #twin { margin-top:14px; }
+  #why { margin-top:14px; }
+  #whylog { font-size:12.5px; line-height:1.5; max-height:120px; overflow-y:auto; background:#f7fafc; border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
+  #whylog div { border-bottom:1px dashed var(--line); padding:2px 0; }
+  #whylog div:last-child { border-bottom:none; }
+  .hint { color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Agentic Digital Twin - Live Factory Dashboard</h1>
+  <span class="sub">Real FEMTO/PRONOSTIA bearing failures &middot; twin predictions with uncertainty &middot; 1 shared maintenance crew</span>
+  <span class="sub" id="stepctr">step 0 / 250</span>
+</header>
+<div id="verdict"></div>
+<div class="bar">
+  <button id="play" class="primary">Play</button>
+  <button id="pause">Pause</button>
+  <button id="reset">Reset</button>
+  <span class="ctl">Speed <input id="speed" type="range" min="0.25" max="4" step="0.25" value="1" style="width:90px"> <b id="speedv">1x</b></span>
+  <span class="ctl">Failure cost <input id="cfail" type="range" min="500" max="3000" step="100" value="1000" style="width:90px"> <b id="cfailv">1000</b></span>
+  <span class="ctl">Crews <input id="crews" type="range" min="1" max="3" step="1" value="1" style="width:50px"> <b id="crewsv">1</b></span>
+  <span class="hint">sliders apply live</span>
+</div>
+<main>
+  <div class="factories">
+    <div class="panel">
+      <h2>Policy 1: run to failure</h2>
+      <canvas id="facA" width="470" height="240"></canvas>
+      <div class="counters" id="ctrA"></div>
+    </div>
+    <div class="panel">
+      <h2>Policy 2: twin scheduler (agentic)</h2>
+      <canvas id="facB" width="470" height="240"></canvas>
+      <div class="counters" id="ctrB"></div>
+    </div>
+  </div>
+
+  <div class="panel" id="twin">
+    <h2>Live twin view
+      <span class="hint">follows
+        <select id="watch"></select> on the twin-scheduler side
+      </span>
+    </h2>
+    <canvas id="twincv" width="1100" height="250"></canvas>
+  </div>
+
+  <div class="panel" id="setup">
+    <h2>Machine setup <span class="hint">- pick what each machine replays, how fast it wears, and when to force a failure; applies on Reset</span></h2>
+    <table><tr><th></th><th>bearing (real failure data)</th><th>wear speed</th><th>force failure at step (blank = never)</th></tr>
+    <tbody id="setuprows"></tbody></table>
+  </div>
+
+  <div class="panel" id="why">
+    <h2>Why? <span class="hint">- the coordinator explains each crew dispatch</span></h2>
+    <div id="whylog"><div>No dispatches yet. Press Play.</div></div>
+  </div>
+</main>
+
+<script>
+var PAYLOAD = /*__PAYLOAD__*/null;
+</script>
+<script>
+/*__SIMCORE_START__*/
+function Mulberry32(seed){ var a = seed|0; return function(){
+  a = a + 0x6D2B79F5 | 0;
+  var t = Math.imul(a ^ a>>>15, 1|a);
+  t = t + Math.imul(t ^ t>>>7, 61|t) ^ t;
+  return ((t ^ t>>>14) >>> 0) / 4294967296;
+}}
+
+var COST_MAINT = 200.0, COST_DOWN_STEP = 50.0, PROD_PER_STEP = 10.0;
+var MAINT_STEPS = 5, FAIL_STEPS = 10, N_MACHINES = 5, HORIZON = 250, BASE_LIFE = 100;
+
+function Env(payload, seed, crews, costFail){
+  this.curves = payload.curves; this.bearings = payload.bearings;
+  this.gate = payload.gate; this.crews = crews; this.costFail = costFail;
+  this.rng = Mulberry32(seed);
+  this.machines = []; for (var i=0;i<N_MACHINES;i++) this.machines.push(this._newMachine());
+  this.step_i = 0;
+  this.stats = {fail_cost:0, maint_cost:0, downtime:0, failures:0,
+                maintenances:0, unnecessary:0, production:0};
+}
+Env.prototype._newMachine = function(setup){
+  var b, scale, failAt = null;
+  if (setup){ b = setup.bearing; scale = setup.scale; failAt = setup.failAt || null; }
+  else {
+    b = this.bearings[Math.floor(this.rng() * this.bearings.length)];
+    scale = 0.8 + this.rng() * 0.4;
+  }
+  return {bearing:b, p:0, dp:1/(BASE_LIFE*scale), busy:0, maint:false, since_maint:0, failAt:failAt};
+};
+Env.prototype._observe = function(mach){
+  var c = this.curves[mach.bearing], n = c.x.length;
+  var p = Math.min(mach.p, 1.0), pos = p*(n-1), i = Math.floor(pos), f = pos-i;
+  var j = Math.min(i+1, n-1);
+  return [c.m[i]+(c.m[j]-c.m[i])*f, c.s[i]+(c.s[j]-c.s[i])*f, c.t[i]+(c.t[j]-c.t[i])*f];
+};
+Env.prototype._obs = function(){
+  return this.machines.map(function(m){
+    var o = this._observe(m); return [o[0], o[1], m.since_maint, m.busy > 0];
+  }, this);
+};
+Env.prototype.step = function(maintain){
+  var crewsFree = this.crews - this.machines.filter(function(m){return m.busy>0 && m.maint;}).length;
+  var self = this;
+  Array.from(maintain).sort(function(a,b){return a-b;}).forEach(function(idx){
+    var mach = self.machines[idx];
+    if (mach.busy === 0 && crewsFree > 0){
+      mach.busy = MAINT_STEPS; mach.maint = true; crewsFree--;
+      self.stats.maintenances++; self.stats.maint_cost += COST_MAINT;
+      if (self._observe(mach)[2] > 0.5) self.stats.unnecessary++;
+    }
+  });
+  for (var idx=0; idx<this.machines.length; idx++){
+    var mach = this.machines[idx];
+    if (mach.busy > 0){
+      mach.busy--; this.stats.downtime++;
+      if (mach.busy === 0) this.machines[idx] = this._newMachine();
+      continue;
+    }
+    if (mach.failAt !== null && this.step_i === mach.failAt) mach.p = 1.0;
+    else mach.p += mach.dp;
+    mach.since_maint++;
+    if (mach.p >= 1.0){
+      this.stats.failures++; this.stats.fail_cost += this.costFail;
+      mach.busy = FAIL_STEPS; mach.maint = false; mach.p = 1.0;
+    } else this.stats.production += PROD_PER_STEP;
+  }
+  this.step_i++;
+  return [this._obs(), this.step_i >= HORIZON];
+};
+Env.prototype.totalCost = function(){
+  var s = this.stats;
+  return s.fail_cost + s.maint_cost + s.downtime*COST_DOWN_STEP;
+};
+
+function twinSchedulerAction(obs, gate){
+  var best = -1, bestRisk = -1;
+  for (var i=0;i<obs.length;i++){
+    if (obs[i][3]) continue;
+    var risk = (1-obs[i][0]) + obs[i][1];
+    if (risk > gate && risk > bestRisk){ bestRisk = risk; best = i; }
+  }
+  return best < 0 ? [] : [best];
+}
+/*__SIMCORE_END__*/
+</script>
+<script>
+(function(){
+  var envA, envB, timer = null, doneA = false, doneB = false;
+  var SEED = 100, BASE_TICK = 180;
+
+  function $(id){ return document.getElementById(id); }
+  function fmt(n){ return n.toLocaleString("en-US", {maximumFractionDigits:0}); }
+
+  function healthColor(h){
+    h = Math.max(0, Math.min(1, h));
+    var r, g;
+    if (h > 0.5){ r = Math.round(214 - (h-0.5)*2*(214-56));  g = Math.round(158 + (h-0.5)*2*(161-158)); return "rgb("+r+","+g+",50)"; }
+    r = Math.round(197 + h*2*(214-197)); g = Math.round(48 + h*2*(158-48));
+    return "rgb("+r+","+g+",46)";
+  }
+
+  function drawFactory(cid, env){
+    var cv = $(cid), ctx = cv.getContext("2d");
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    for (var i=0;i<env.machines.length;i++){
+      var m = env.machines[i];
+      var x = 55 + i*90, y = 100;
+      var health = Math.max(0, 1 - m.p);
+      ctx.beginPath(); ctx.arc(x, y, 30, 0, 2*Math.PI);
+      ctx.fillStyle = healthColor(health); ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = "#1a202c"; ctx.stroke();
+      ctx.fillStyle = "#1a202c"; ctx.font = "bold 12px sans-serif";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(m.busy>0 ? "BUSY" : Math.round(health*100)+"%", x, y);
+      ctx.font = "11px sans-serif"; ctx.fillStyle = "#4a5568";
+      ctx.fillText("M"+(i+1)+" "+m.bearing.replace("Bearing","B"), x, y+46);
+      if (m.busy>0 && m.maint){
+        ctx.fillStyle = "#1a202c"; ctx.fillRect(x+18, y-46, 14, 14);
+        ctx.font = "bold 10px sans-serif"; ctx.fillText("CREW", x+25, y-54);
+      } else if (m.busy>0){
+        ctx.font = "bold 11px sans-serif"; ctx.fillStyle = "#c53030";
+        ctx.fillText("FAILED", x, y-44);
+      }
+    }
+    ctx.fillStyle = "#e2e8f0"; ctx.fillRect(10, 218, 450, 8);
+    ctx.fillStyle = "#2b6cb0"; ctx.fillRect(10, 218, 450*Math.min(1, env.step_i/HORIZON), 8);
+  }
+
+  function counters(cid, env){
+    var s = env.stats;
+    $(cid).innerHTML = "Cost <b>"+fmt(env.totalCost())+"</b> &middot; Failures <b>"+s.failures+"</b> &middot; Fixes <b>"+s.maintenances+"</b> &middot; Downtime <b>"+s.downtime+"</b> ticks";
+  }
+
+  function drawTwin(){
+    var cv = $("twincv"), ctx = cv.getContext("2d");
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    var wi = parseInt($("watch").value, 10);
+    var mach = envB.machines[wi];
+    var c = envB.curves[mach.bearing], n = c.x.length;
+    var L = 60, R = cv.width-20, T = 18, B = cv.height-36, W = R-L, H = B-T;
+    ctx.strokeStyle = "#cbd5e0"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(L, T); ctx.lineTo(L, B); ctx.lineTo(R, B); ctx.stroke();
+    ctx.fillStyle = "#718096"; ctx.font = "11px sans-serif"; ctx.textAlign = "center";
+    for (var g=0; g<=4; g++){
+      var gx = L + W*g/4; ctx.fillText((g/4).toFixed(2).replace(/0+$/,"").replace(/\.$/,"")||"0", gx, B+16);
+      var gy = B - H*g/4; ctx.textAlign="right"; ctx.fillText((g/4).toFixed(2), L-8, gy+4); ctx.textAlign="center";
+    }
+    ctx.fillText("life progressed (fraction)", L+W/2, B+30);
+    function X(i){ return L + W*c.x[i]; }
+    function Y(v){ return B - H*Math.max(0, Math.min(1.05, v)); }
+    ctx.beginPath();
+    for (var i=0;i<n;i++){ var x=X(i); i?ctx.lineTo(x, Y(c.m[i]+2*c.s[i])):ctx.moveTo(x, Y(c.m[i]+2*c.s[i])); }
+    for (i=n-1;i>=0;i--) ctx.lineTo(X(i), Y(c.m[i]-2*c.s[i]));
+    ctx.closePath(); ctx.fillStyle = "rgba(43,108,176,0.15)"; ctx.fill();
+    ctx.beginPath(); for (i=0;i<n;i++){ i?ctx.lineTo(X(i), Y(c.t[i])):ctx.moveTo(X(i), Y(c.t[i])); }
+    ctx.setLineDash([5,4]); ctx.strokeStyle = "#718096"; ctx.lineWidth = 1.2; ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); for (i=0;i<n;i++){ i?ctx.lineTo(X(i), Y(c.m[i])):ctx.moveTo(X(i), Y(c.m[i])); }
+    ctx.strokeStyle = "#2b6cb0"; ctx.lineWidth = 2; ctx.stroke();
+    var p = Math.min(mach.p, 1), pos = p*(n-1), i0 = Math.floor(pos), f0 = pos-i0, j0 = Math.min(i0+1, n-1);
+    var mo = c.m[i0]+(c.m[j0]-c.m[i0])*f0, so = c.s[i0]+(c.s[j0]-c.s[i0])*f0, to = c.t[i0]+(c.t[j0]-c.t[i0])*f0;
+    var nx = L + W*p;
+    ctx.strokeStyle = "#c53030"; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(nx, T); ctx.lineTo(nx, B); ctx.stroke();
+    ctx.fillStyle = "#c53030"; ctx.font = "bold 12px sans-serif"; ctx.textAlign = "left";
+    ctx.fillText("now: M"+(wi+1)+" "+mach.bearing+" - predicted RUL "+mo.toFixed(2)+" +- "+(2*so).toFixed(2)+" (true "+to.toFixed(2)+")", Math.min(nx+8, R-430), T+30);
+    ctx.fillStyle = "#718096"; ctx.font = "11px sans-serif";
+    ctx.fillText("blue: twin prediction    grey dashes: true RUL    shaded: uncertainty (2 std)", L+6, T+12);
+  }
+
+  function logWhy(html){
+    var log = $("whylog");
+    if (log.firstChild && log.firstChild.textContent.indexOf("No dispatches") === 0) log.innerHTML = "";
+    var d = document.createElement("div"); d.innerHTML = html;
+    log.insertBefore(d, log.firstChild);
+    while (log.children.length > 8) log.removeChild(log.lastChild);
+  }
+
+  function tick(){
+    if (!doneA){ var rA = envA.step([]); doneA = rA[1]; }
+    if (!doneB){
+      var obs = envB._obs();
+      var act = twinSchedulerAction(obs, envB.gate);
+      if (act.length){
+        var i = act[0], m = envB.machines[i];
+        var crewsFree = envB.crews - envB.machines.filter(function(mm){return mm.busy>0 && mm.maint;}).length;
+        var starts = crewsFree > 0 && m.busy === 0;
+        var risk = (1-obs[i][0]) + obs[i][1];
+        var others = obs.map(function(o,k){ return {k:k, r:(1-o[0])+o[1], busy:o[3]}; })
+                        .filter(function(o){ return o.k!==i && !o.busy; })
+                        .sort(function(a,b){ return b.r-a.r; });
+        var nxt = others.length ? " next highest: M"+(others[0].k+1)+" at "+Math.round(others[0].r*100)+"%" : "";
+        if (starts) logWhy("<b>Step "+envB.step_i+":</b> crew to <b>M"+(i+1)+" ("+m.bearing.replace("Bearing","B")+")</b> - predicted RUL "+
+               Math.round(obs[i][0]*100)+"% +- "+Math.round(obs[i][1]*100)+"%, risk "+Math.round(risk*100)+"% &gt; gate "+Math.round(envB.gate*100)+"%."+nxt);
+        else if (m.busy === 0) logWhy("Step "+envB.step_i+": M"+(i+1)+" needs the crew (risk "+Math.round(risk*100)+"%) but it is busy - waiting, wear continues.");
+      }
+      var rB = envB.step(act); doneB = rB[1];
+    }
+    drawFactory("facA", envA); drawFactory("facB", envB);
+    counters("ctrA", envA); counters("ctrB", envB);
+    drawTwin();
+    $("stepctr").textContent = "step "+Math.max(envA.step_i, envB.step_i)+" / "+HORIZON;
+    if (doneA && doneB){
+      pause();
+      var cA = envA.totalCost(), cB = envB.totalCost();
+      var v = $("verdict");
+      v.style.display = "block";
+      v.style.background = cB < cA ? "#38a169" : "#c53030";
+      v.textContent = "FINAL over "+HORIZON+" steps:  run-to-failure "+fmt(cA)+" ("+envA.stats.failures+" failures)   vs   twin scheduler "+fmt(cB)+" ("+envB.stats.failures+" failures)   ->   "+fmt(cA-cB)+" saved";
+    }
+  }
+
+  function play(){
+    if (timer || (doneA && doneB)) return;
+    timer = setInterval(tick, BASE_TICK / parseFloat($("speed").value));
+    $("play").classList.remove("primary"); $("pause").classList.add("primary");
+  }
+  function pause(){
+    if (timer){ clearInterval(timer); timer = null; }
+    $("pause").classList.remove("primary"); $("play").classList.add("primary");
+  }
+  function reset(){
+    pause();
+    var setups = [];
+    for (var i=0;i<N_MACHINES;i++){
+      var fa = $("fa"+i).value.trim();
+      setups.push({ bearing: $("br"+i).value,
+                    scale: parseFloat($("ws"+i).value),
+                    failAt: fa === "" ? null : Math.max(0, Math.min(HORIZON-1, parseInt(fa,10)||0)) });
+    }
+    envA = new Env(PAYLOAD, SEED, parseInt($("crews").value,10), parseFloat($("cfail").value));
+    envB = new Env(PAYLOAD, SEED, parseInt($("crews").value,10), parseFloat($("cfail").value));
+    envA.machines = setups.map(function(s){ return envA._newMachine(s); });
+    envB.machines = setups.map(function(s){ return envB._newMachine(s); });
+    doneA = doneB = false;
+    $("verdict").style.display = "none";
+    $("whylog").innerHTML = "<div>No dispatches yet. Press Play.</div>";
+    drawFactory("facA", envA); drawFactory("facB", envB);
+    counters("ctrA", envA); counters("ctrB", envB);
+    drawTwin();
+    $("stepctr").textContent = "step 0 / "+HORIZON;
+  }
+
+  function buildSetup(){
+    var r = Mulberry32(SEED), defaults = [];
+    for (var i=0;i<N_MACHINES;i++) defaults.push(PAYLOAD.bearings[Math.floor(r()*PAYLOAD.bearings.length)]);
+    var rows = "";
+    for (i=0;i<N_MACHINES;i++){
+      var opts = PAYLOAD.bearings.map(function(b){
+        return "<option value=\""+b+"\""+(b===defaults[i]?" selected":"")+">"+b+"</option>";
+      }).join("");
+      rows += "<tr><td><b>M"+(i+1)+"</b></td><td><select id=\"br"+i+"\">"+opts+"</select></td>"+
+              "<td><input id=\"ws"+i+"\" type=\"range\" min=\"0.5\" max=\"2\" step=\"0.1\" value=\"1\" style=\"width:110px\" oninput=\"document.getElementById('wsv"+i+"').textContent=this.value+'x'\"><span id=\"wsv"+i+"\">1x</span></td>"+
+              "<td><input id=\"fa"+i+"\" type=\"number\" min=\"0\" max=\"249\" placeholder=\"never\" style=\"width:70px\"></td></tr>";
+    }
+    $("setuprows").innerHTML = rows;
+    var wopts = "";
+    for (i=0;i<N_MACHINES;i++) wopts += "<option value=\""+i+"\">M"+(i+1)+"</option>";
+    $("watch").innerHTML = wopts;
+  }
+
+  $("play").onclick = play;
+  $("pause").onclick = pause;
+  $("reset").onclick = reset;
+  $("speed").oninput = function(){
+    $("speedv").textContent = this.value+"x";
+    if (timer){ clearInterval(timer); timer = setInterval(tick, BASE_TICK / parseFloat(this.value)); }
+  };
+  $("cfail").oninput = function(){
+    $("cfailv").textContent = this.value;
+    if (envA){ envA.costFail = parseFloat(this.value); envB.costFail = parseFloat(this.value); }
+  };
+  $("crews").oninput = function(){
+    $("crewsv").textContent = this.value;
+    if (envA){ envA.crews = parseInt(this.value,10); envB.crews = parseInt(this.value,10); }
+  };
+  $("watch").onchange = drawTwin;
+
+  buildSetup();
+  reset();
+})();
+</script>
+</body>
+</html>
+'''
 
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "twin"
     if what == "twin":
         demo_twin(sys.argv[2] if len(sys.argv) > 2 else "Bearing1_4")
     elif what == "dashboard":
-        demo_dashboard(preview="--preview" in sys.argv)
+        demo_dashboard()
+    elif what == "movie":
+        secs = next((float(a) for a in sys.argv[2:] if a.replace(".", "", 1).isdigit()), 50.0)
+        demo_movie(preview="--preview" in sys.argv, target_seconds=secs)
     else:
         demo_factory()
+
+

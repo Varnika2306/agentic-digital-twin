@@ -1,2 +1,5 @@
 data/FEMTO.csv
 __pycache__/
+dashboard.html
+dashboard_preview/
+demo_dashboard.png
