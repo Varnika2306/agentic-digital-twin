@@ -41,6 +41,11 @@
   #alertlog .amber { border-left:4px solid #d69e2e; padding-left:6px; }
   #alertlog .red { border-left:4px solid #c53030; padding-left:6px; }
   #alertbadge { font-size:12px; font-weight:600; color:#c53030; }
+  #inspect { margin-top:14px; }
+  #inspectbody { font-size:13px; line-height:1.6; }
+  #inspectbody .qv { font-family:Consolas,monospace; font-size:12.5px; }
+  #inspectbody button { margin-right:8px; margin-top:6px; font-size:12.5px; padding:4px 12px; }
+  .factories canvas { cursor:pointer; }
   #chat { margin-top:14px; }
   #chips { display:flex; gap:6px; flex-wrap:wrap; margin:4px 0 8px; }
   #chips button { font-size:12px; padding:3px 10px; border-radius:12px; }
@@ -61,12 +66,18 @@
 </header>
 <div id="verdict"></div>
 <div class="bar">
-  <button id="play" class="primary">Play</button>
-  <button id="pause">Pause</button>
-  <button id="reset">Reset</button>
+  <button id="play" class="primary" title="Start the simulation">Play</button>
+  <button id="pause" title="Freeze both factories">Pause</button>
+  <button id="reset" title="Rebuild both factories from the Machine setup table">Reset</button>
   <span class="ctl">Speed <input id="speed" type="range" min="0.25" max="4" step="0.25" value="1" style="width:90px"> <b id="speedv">1x</b></span>
   <span class="ctl">Failure cost <input id="cfail" type="range" min="500" max="3000" step="100" value="1000" style="width:90px"> <b id="cfailv">1000</b></span>
   <span class="ctl">Crews <input id="crews" type="range" min="1" max="3" step="1" value="1" style="width:50px"> <b id="crewsv">1</b></span>
+  <span class="ctl">Scenario <select id="preset" title="Ready-made factories to demo; applies immediately">
+    <option value="std">standard mix</option>
+    <option value="aging">aging fleet (everything wears 1.6x)</option>
+    <option value="bad">one bad machine (M3 wears 2x, fails at step 120)</option>
+    <option value="pricey">expensive failures (3000 each)</option>
+  </select></span>
   <span class="hint">sliders apply live</span>
 </div>
 <main>
@@ -86,6 +97,11 @@
       <canvas id="facB" width="470" height="240"></canvas>
       <div class="counters" id="ctrB"></div>
     </div>
+  </div>
+
+  <div class="panel" id="inspect" style="display:none">
+    <h2>Machine inspector <span class="hint">- click any machine circle on either panel</span></h2>
+    <div id="inspectbody"></div>
   </div>
 
   <div class="panel" id="twin">
@@ -222,7 +238,7 @@ function rlForward(x){
   var h2 = dense(h1, RLW.W2, RLW.b2, true);
   return dense(h2, RLW.W3, RLW.b3, false);
 }
-function rlAction(env){
+function rlState(env){
   var obs = env._obs(), x = [];
   for (var i=0;i<obs.length;i++){
     var o = obs[i];
@@ -230,7 +246,10 @@ function rlAction(env){
   }
   var crewsFree = env.crews - env.machines.filter(function(m){return m.busy>0 && m.maint;}).length;
   x.push(env.crews/3.0, env.costFail/3000.0, crewsFree/3.0);
-  var q = rlForward(x);
+  return x;
+}
+function rlAction(env){
+  var q = rlForward(rlState(env));
   var best = 0, bestQ = -1e18;
   for (var a=0;a<q.length;a++){
     if (a > 0 && env.machines[a-1].busy !== 0) continue;
@@ -452,6 +471,7 @@ function policyAction(name, env){
     drawFactory("facA", envA); drawFactory("facB", envB);
     counters("ctrA", envA); counters("ctrB", envB);
     drawTwin();
+    if (inspectSel) drawInspector();
     $("stepctr").textContent = "step "+Math.max(envA.step_i, envB.step_i)+" / "+HORIZON;
     if (doneA && doneB){
       pause();
@@ -520,6 +540,59 @@ function policyAction(name, env){
     });
     $("polA").innerHTML = popts; $("polB").innerHTML = popts;
     $("polA").value = "rtf"; $("polB").value = "sched";
+  }
+
+  /* ---- machine inspector: click a machine, see what the twin and the RL agent think ---- */
+  var inspectSel = null;  // {side:'A'|'B', i:0..4}
+
+  function drawInspector(){
+    var box = $("inspect");
+    if (!inspectSel){ box.style.display = "none"; return; }
+    var env = inspectSel.side === "A" ? envA : envB;
+    var pol = POLICY_NAMES[$(inspectSel.side === "A" ? "polA" : "polB").value];
+    var i = inspectSel.i, m = env.machines[i], o = env._obs()[i];
+    var risk = (1-o[0]) + o[1];
+    var gate = env.gate;
+    var html = "<b>M"+(i+1)+"</b> on the <b>"+(inspectSel.side==="A"?"left":"right")+"</b> panel (policy: "+pol+")<br>" +
+      "Replays real bearing <b>"+m.bearing+"</b> &middot; true health <b>"+Math.round((1-Math.min(m.p,1))*100)+"%</b> (we know this only because it is a replay)<br>" +
+      "Twin says: predicted RUL <b>"+Math.round(o[0]*100)+"% +- "+Math.round(o[1]*100)+"%</b>, last fixed "+o[2]+" ticks ago, status "+(m.busy>0 ? (m.maint?"being fixed":"failed, under repair") : "running")+"<br>" +
+      "Risk score = (100% - RUL) + uncertainty = <b>"+Math.round(risk*100)+"%</b>; the scheduler acts above its gate of "+Math.round(gate*100)+"% -> <b>"+(risk>gate?"OVER the gate: it wants the crew now.":"under the gate: it waits.")+"</b>";
+    if (RLW){
+      var q = rlForward(rlState(env));
+      var order = q.map(function(v,a){return {a:a,v:v};}).sort(function(x,y){return y.v-x.v;});
+      var names = ["idle","crew M1","crew M2","crew M3","crew M4","crew M5"];
+      html += "<br>RL agent's current ranking here: <span class=\"qv\">" + order.slice(0,3).map(function(e,k){
+        var illegal = e.a>0 && env.machines[e.a-1].busy!==0;
+        return (k+1)+". "+names[e.a]+" (Q="+e.v.toFixed(2)+")"+(illegal?" [not legal now]":"");
+      }).join(" &nbsp; ") + "</span>";
+    }
+    html += "<br><button id=\"ins_crew\">Send crew here</button><button id=\"ins_break\">Force failure now</button><span class=\"hint\"> the twin view now follows this machine</span>";
+    $("inspectbody").innerHTML = html;
+    box.style.display = "block";
+    $("ins_crew").onclick = function(){
+      manualOrders[inspectSel.side].push(i);
+      chatSay("bot", "<b>control room:</b> Order queued: crew to <b>M"+(i+1)+"</b> on the "+(inspectSel.side==="A"?"left":"right")+" panel next tick.");
+    };
+    $("ins_break").onclick = function(){
+      var mm = env.machines[i];
+      if (mm.busy === 0){ mm.p = 1.0; chatSay("bot", "<b>control room:</b> <b>M"+(i+1)+"</b> on the "+(inspectSel.side==="A"?"left":"right")+" panel just failed (forced)."); }
+      else chatSay("bot", "<b>control room:</b> M"+(i+1)+" is already down.");
+    };
+  }
+
+  function canvasClick(ev, side){
+    var cv = ev.target, rect = cv.getBoundingClientRect();
+    var x = (ev.clientX - rect.left) * (cv.width / rect.width);
+    var y = (ev.clientY - rect.top) * (cv.height / rect.height);
+    for (var i=0;i<N_MACHINES;i++){
+      var mx = 55 + i*90, my = 100;
+      if ((x-mx)*(x-mx) + (y-my)*(y-my) <= 42*42){
+        inspectSel = {side: side, i: i};
+        if (side === "B"){ $("watch").value = String(i); }
+        drawInspector(); drawTwin();
+        return;
+      }
+    }
   }
 
   /* ---- control-room chat: rule-based intents, fully offline ---- */
@@ -638,6 +711,20 @@ function policyAction(name, env){
     if (envA){ envA.crews = parseInt(this.value,10); envB.crews = parseInt(this.value,10); }
   };
   $("watch").onchange = drawTwin;
+  $("facA").onclick = function(ev){ canvasClick(ev, "A"); };
+  $("facB").onclick = function(ev){ canvasClick(ev, "B"); };
+
+  $("preset").onchange = function(){
+    var v = this.value;
+    for (var i=0;i<N_MACHINES;i++){
+      $("ws"+i).value = v === "aging" ? "1.6" : (v === "bad" && i === 2 ? "2" : "1");
+      $("wsv"+i).textContent = $("ws"+i).value + "x";
+      $("fa"+i).value = (v === "bad" && i === 2) ? "120" : "";
+    }
+    if (v === "pricey"){ $("cfail").value = 3000; $("cfailv").textContent = "3000"; }
+    else { $("cfail").value = 1000; $("cfailv").textContent = "1000"; }
+    reset();
+  };
 
   buildSetup();
   reset();
