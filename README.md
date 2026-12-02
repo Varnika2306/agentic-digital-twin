@@ -13,6 +13,10 @@ Demo 1 - the twin predicts remaining useful life on a bearing it never saw in tr
 Demo 2 - factory simulation: 4 maintenance policies compared live (30 episodes each):
     python3 demo.py factory           # prints table, saves demo_factory.png
 
+Demo 3 - live visual dashboard: twin RUL view + two factories side by side
+(run-to-failure vs twin scheduler), machines green->red, crew and cost counters:
+    python3 demo.py dashboard         # animated window, saves demo_dashboard.png
+
 Both run in a few seconds on a normal laptop: pretrained weights are in results/models/,
 features are cached in data/features.csv. Nothing is downloaded at demo time.
 
