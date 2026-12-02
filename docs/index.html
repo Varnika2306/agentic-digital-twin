@@ -47,6 +47,9 @@
   #inspectbody button { margin-right:8px; margin-top:6px; font-size:12.5px; padding:4px 12px; }
   .factories canvas { cursor:pointer; }
   #chat { margin-top:14px; }
+  #aimodes { font-size:12px; color:var(--muted); margin-bottom:2px; }
+  #aimodes select { font-size:12px; }
+  #aikeyset { font-size:12px; padding:3px 8px; }
   #chips { display:flex; gap:6px; flex-wrap:wrap; margin:4px 0 8px; }
   #chips button { font-size:12px; padding:3px 10px; border-radius:12px; }
   #chatlog { font-size:13px; line-height:1.5; max-height:180px; overflow-y:auto; background:#f7fafc; border:1px solid var(--line); border-radius:6px; padding:6px 10px; }
@@ -126,8 +129,20 @@
 
   <div class="panel" id="chat">
     <h2>Ask the control room <span class="hint">- ask questions, or tell it what to do: "break machine 3", "send crew to M2", "switch to RL agent"</span></h2>
+    <div id="aimodes"> brain:
+      <select id="aimode" title="rule bot works offline with no key. AI modes need an API key you paste yourself; it lives only in this tab's memory and is never saved or sent anywhere except the provider.">
+        <option value="rule">rule bot (offline, no key)</option>
+        <option value="gemini">Gemini AI (paste key)</option>
+        <option value="grok">Grok AI (paste key)</option>
+      </select>
+      <span id="aikeyrow" style="display:none">
+        <input id="aikey" type="password" placeholder="paste API key - kept in this tab only" style="font-size:12px; padding:3px 8px; width:230px">
+        <button id="aikeyset" type="button">set</button>
+        <span id="aistatus" class="hint"></span>
+      </span>
+    </div>
     <div id="chips"></div>
-    <div id="chatlog"><div class="msg bot">Hi! I run this dashboard. Ask me anything about the twin, the policies or the RL agent - or give me an order, like "break machine 3".</div></div>
+    <div id="chatlog"><div class="msg bot">Hi! I run this dashboard. Ask me anything about the twin, the policies or the RL agent - or give me an order, like "break machine 3". By default I'm an offline rule bot; pick Gemini or Grok in the brain selector and paste your own key for real AI answers.</div></div>
     <div id="chatrow">
       <input id="chatin" type="text" placeholder="type a question or a command..." autocomplete="off">
       <button id="chatsend" class="primary">Send</button>
@@ -611,10 +626,9 @@ function policyAction(name, env){
     return m ? parseInt(m[1], 10) - 1 : -1;
   }
 
-  function chatReply(raw){
+  function chatCommand(raw){
     var t = raw.toLowerCase().trim();
     var mi = machineNum(t);
-    /* commands */
     if (/\b(break|fail|kill|crash|inject)\b/.test(t) && /mach|m[1-5]\b|[1-5]/.test(t)){
       if (mi < 0) return "Which machine? Say for example <b>break machine 3</b>.";
       [envA, envB].forEach(function(env){
@@ -646,7 +660,12 @@ function policyAction(name, env){
       return "Speed set to 4x.";
     }
     if (/slow/.test(t)){ $("speed").value = 0.5; $("speed").oninput(); return "Slowed to 0.5x."; }
-    /* questions */
+    return null;
+  }
+
+  function chatAnswer(raw){
+    var t = raw.toLowerCase().trim();
+    var mi = machineNum(t);
     if (/who (is|are)|your name|made you/.test(t))
       return "I'm the control-room assistant built into this dashboard - a small rule-based bot, no cloud, no API key. I understand a fixed set of commands and questions about the project.";
     if (/what is (a |the )?(digital )?twin|digital twin/.test(t))
@@ -676,9 +695,47 @@ function policyAction(name, env){
         return "No warnings right now. I flag three kinds of early trouble: accelerating wear (predicted RUL dropping fast), spiking uncertainty, and high failure risk - amber means watch, red means act.";
       return "Latest warning: " + txt;
     }
+    if (/ai mode|gemini|grok|llm|api key|smart/.test(t))
+      return "Pick <b>Gemini AI</b> or <b>Grok AI</b> in the brain selector above, paste your own API key, and my answers come from the real model with live dashboard state. The key stays in this tab's memory only - it is never saved or sent anywhere except the provider. If the AI call fails for any reason, the offline rule bot answers instead, so the demo never breaks.";
     if (/help|what can you|commands/.test(t))
       return "I can <b>answer questions</b> (twin, RUL, policies, RL training, data, costs) and <b>take orders</b>: \"break machine 3\", \"send crew to M2\", \"switch to RL agent\", \"use threshold on the left\", \"pause\", \"play\", \"reset\", \"go faster\".";
     return "I'm a simple rule-based bot and didn't catch that. Try one of the suggestion chips, or say <b>help</b> to see what I understand.";
+  }
+
+  /* ---- optional LLM AI mode: key pasted at runtime, never stored ---- */
+  var aiProvider = "rule", aiKey = null;
+
+  function stateSnapshot(){
+    function brief(env, side, sel){
+      var obs = env._obs();
+      return side + " panel (policy " + POLICY_NAMES[$(sel).value] + ", step " + env.step_i + "/" + HORIZON + ", cost " + Math.round(env.totalCost()) + "): " +
+        env.machines.map(function(m,i){
+          return "M"+(i+1)+" true-health "+Math.round((1-Math.min(m.p,1))*100)+"%, twin RUL "+Math.round(obs[i][0]*100)+"+-"+Math.round(obs[i][1]*100)+"%"+(m.busy>0 ? (m.maint?" [being fixed]":" [failed, being repaired]") : "");
+        }).join("; ");
+    }
+    return brief(envA, "Left", "polA") + "\n" + brief(envB, "Right", "polB");
+  }
+
+  function askLLM(question){
+    var sys = "You are the control-room assistant inside a student's digital-twin factory dashboard demo. " +
+      "Five machines replay real FEMTO/PRONOSTIA bearing failures; a neural twin predicts each machine's remaining useful life (RUL) with uncertainty. " +
+      "Maintenance policies available: run-to-failure, fixed 60-step interval, threshold (RUL<30%), twin scheduler (acts when (1-RUL)+uncertainty exceeds its gate), and a DQN reinforcement-learning agent trained on the simulator. " +
+      "Honest measured results over 60 fresh test runs: fixed interval cheapest (6,750 cost, 0 failures), twin scheduler best condition-based (about 11,300), threshold about 12,700, RL agent about 14,100, run-to-failure worst (15,000). " +
+      "Answer in 2-4 short, plain sentences a student could say aloud in class. If asked to do something to the dashboard, say the rule bot handles commands. Live state right now:\n" + stateSnapshot();
+    if (aiProvider === "gemini"){
+      return fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent", {
+        method: "POST",
+        headers: {"Content-Type": "application/json", "x-goog-api-key": aiKey},
+        body: JSON.stringify({contents: [{parts: [{text: sys + "\n\nQuestion: " + question}]}]})
+      }).then(function(r){ if (!r.ok) throw new Error("Gemini HTTP " + r.status); return r.json(); })
+        .then(function(d){ return d.candidates[0].content.parts.map(function(p){return p.text;}).join(""); });
+    }
+    return fetch("https://api.x.ai/v1/chat/completions", {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "Authorization": "Bearer " + aiKey},
+      body: JSON.stringify({model: "grok-3-mini", messages: [{role: "system", content: sys}, {role: "user", content: question}]})
+    }).then(function(r){ if (!r.ok) throw new Error("Grok HTTP " + r.status); return r.json(); })
+      .then(function(d){ return d.choices[0].message.content; });
   }
 
   function chatSend(text){
@@ -686,8 +743,35 @@ function policyAction(name, env){
     if (!text) return;
     chatSay("user", "<b>you:</b> " + text.replace(/</g,"&lt;"));
     $("chatin").value = "";
-    chatSay("bot", "<b>control room:</b> " + chatReply(text));
+    var cmd = chatCommand(text);
+    if (cmd){ chatSay("bot", "<b>control room:</b> " + cmd); return; }
+    if (aiProvider !== "rule" && aiKey){
+      var log = $("chatlog");
+      var thinking = document.createElement("div");
+      thinking.className = "msg bot";
+      thinking.innerHTML = "<b>control room (" + aiProvider + "):</b> thinking...";
+      log.appendChild(thinking); log.scrollTop = log.scrollHeight;
+      askLLM(text).then(function(ans){
+        thinking.innerHTML = "<b>control room (" + aiProvider + "):</b> " + ans.replace(/</g,"&lt;").replace(/\*\*(.*?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+        log.scrollTop = log.scrollHeight;
+      }).catch(function(err){
+        thinking.innerHTML = "<b>control room:</b> <span class=\"hint\">(AI unavailable: " + err.message + " - rule bot answered)</span><br>" + chatAnswer(text);
+        log.scrollTop = log.scrollHeight;
+      });
+      return;
+    }
+    chatSay("bot", "<b>control room:</b> " + chatAnswer(text));
   }
+
+  $("aimode").onchange = function(){
+    aiProvider = this.value;
+    $("aikeyrow").style.display = aiProvider === "rule" ? "none" : "inline";
+    $("aistatus").textContent = aiProvider === "rule" ? "" : (aiKey ? "key set (this tab only)" : "no key yet - rule bot keeps answering until you set one");
+  };
+  $("aikeyset").onclick = function(){
+    var k = $("aikey").value.trim();
+    if (k){ aiKey = k; $("aikey").value = ""; $("aistatus").textContent = "key set (this tab only, never saved)"; }
+  };
 
   var CHIPS = ["which policy is best?", "what is a digital twin?", "how was the RL agent trained?", "break machine 3", "send crew to M2", "switch to RL agent", "help"];
   $("chips").innerHTML = CHIPS.map(function(c){ return "<button type=\"button\">"+c+"</button>"; }).join("");
