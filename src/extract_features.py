@@ -1,8 +1,9 @@
 """Step 2: stream FEMTO.csv, compute vibration features per snapshot from raw signals."""
 import numpy as np, pandas as pd, ast, sys, os
 
-SRC = os.path.expanduser("~/aiml-project/data/FEMTO.csv")
-OUT = os.path.expanduser("~/aiml-project/data/features.csv")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = f"{ROOT}/data/FEMTO.csv"
+OUT = f"{ROOT}/data/features.csv"
 FS = 25600.0  # PRONOSTIA sampling rate
 
 def sig_stats(x):

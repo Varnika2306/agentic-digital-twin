@@ -7,7 +7,7 @@ import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 torch.set_num_threads(1)
-ROOT = os.path.expanduser("~/aiml-project")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root, one level up from this file
 FEAT = [c for c in pd.read_csv(f"{ROOT}/data/features.csv", nrows=1).columns
         if c.startswith(("h_", "v_"))]
 W, SEEDS, EPOCHS, BS = 30, [0,1,2,3,4], 80, 64

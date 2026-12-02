@@ -2,7 +2,7 @@
 Gymnasium-compatible API; works without gymnasium installed."""
 import numpy as np, os
 
-ROOT = os.path.expanduser("~/aiml-project")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root, one level up from this file
 try:
     import gymnasium as gym
     _Base = gym.Env

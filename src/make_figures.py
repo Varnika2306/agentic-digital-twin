@@ -2,7 +2,7 @@
 import numpy as np, json, os
 import matplotlib; matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-ROOT = os.path.expanduser("~/aiml-project")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root, one level up from this file
 
 # Fig 1: RUL prediction + uncertainty on held-out Bearing1_4
 d = dict(np.load(f"{ROOT}/results/predictions_physics.npz"))

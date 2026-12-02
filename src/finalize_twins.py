@@ -2,7 +2,7 @@
 import numpy as np, pandas as pd, torch, torch.nn as nn, os, sys, json
 
 torch.set_num_threads(1)
-ROOT = os.path.expanduser("~/aiml-project")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root, one level up from this file
 mode = sys.argv[1]
 W = 30; SEEDS = [0,1,2,3,4]
 TEST = ["Bearing1_4","Bearing2_5","Bearing3_2"]

@@ -1,6 +1,7 @@
 """Step 8: policy comparison experiments. Usage: run_experiments.py [tune|run]"""
 import numpy as np, json, os, sys
-sys.path.insert(0, os.path.expanduser("~/aiml-project"))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 from sim.factory import FactoryEnv
 from sim.policies import run_to_failure, FixedInterval, Threshold, TwinScheduler
 
@@ -32,10 +33,10 @@ if sys.argv[1] == "tune":
         print(f"gate={gate}: cost {agg['cost']['mean']}+-{agg['cost']['std']}", flush=True)
         gates[gate] = agg["cost"]["mean"]
     bg = min(gates, key=gates.get)
-    json.dump({"theta": bt, "gate": bg}, open(os.path.expanduser("~/aiml-project/results/tuned.json"),"w"))
+    json.dump({"theta": bt, "gate": bg}, open(f"{ROOT}/results/tuned.json","w"))
     print("tuned:", bt, bg)
 else:
-    tuned = json.load(open(os.path.expanduser("~/aiml-project/results/tuned.json")))
+    tuned = json.load(open(f"{ROOT}/results/tuned.json"))
     theta, gate = tuned["theta"], tuned["gate"]
     results = {}
     for name, pol in [("run_to_failure", run_to_failure), ("fixed_interval", FixedInterval(60)),
@@ -48,5 +49,5 @@ else:
         swap[name] = evaluate(pol, "data", 60, 9000)
         print("data-twin", name, swap[name], flush=True)
     json.dump({"physics_twin": results, "data_twin": swap, "theta": theta, "gate": gate,
-               "episodes": 60}, open(os.path.expanduser("~/aiml-project/results/policy_results.json"),"w"), indent=1)
+               "episodes": 60}, open(f"{ROOT}/results/policy_results.json","w"), indent=1)
     print("saved policy_results.json")

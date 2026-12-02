@@ -2,7 +2,7 @@
 import numpy as np, pandas as pd, torch, torch.nn as nn, os, sys, pickle
 
 torch.set_num_threads(1)
-ROOT = os.path.expanduser("~/aiml-project")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root, one level up from this file
 mode, seed = sys.argv[1], int(sys.argv[2])
 OUT = f"{ROOT}/results/models/twin_{mode}_seed{seed}.pt"
 if os.path.exists(OUT):

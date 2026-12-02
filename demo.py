@@ -7,6 +7,16 @@ import sys, os, json
 import numpy as np
 ROOT = os.path.dirname(os.path.abspath(__file__))
 
+def _open_image(path):
+    """Open the saved PNG with the default viewer (helps on Windows)."""
+    try:
+        if os.name == "nt":
+            os.startfile(path)  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            os.system(f'open "{path}"')
+    except Exception:
+        pass
+
 def demo_twin(bearing="Bearing1_4"):
     import pandas as pd, torch, torch.nn as nn
     import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
@@ -53,7 +63,7 @@ def demo_twin(bearing="Bearing1_4"):
     plt.xlabel("Time (snapshot index)"); plt.ylabel("RUL (fraction of life)")
     plt.title(f"Live twin inference: {bearing} (unseen in training)")
     plt.legend(); plt.tight_layout(); plt.savefig(f"{ROOT}/demo_rul.png", dpi=130)
-    print("saved demo_rul.png")
+    print("saved demo_rul.png"); _open_image(f"{ROOT}/demo_rul.png")
 
 def demo_factory():
     import matplotlib; matplotlib.use("Agg"); import matplotlib.pyplot as plt
@@ -80,7 +90,7 @@ def demo_factory():
     plt.bar(names, costs, color=["#c53030","#d69e2e","#2b6cb0","#38a169"])
     plt.ylabel("Total cost"); plt.title("Live factory simulation: policy comparison")
     plt.xticks(rotation=20); plt.tight_layout(); plt.savefig(f"{ROOT}/demo_factory.png", dpi=130)
-    print("saved demo_factory.png")
+    print("saved demo_factory.png"); _open_image(f"{ROOT}/demo_factory.png")
 
 if __name__ == "__main__":
     what = sys.argv[1] if len(sys.argv) > 1 else "twin"
