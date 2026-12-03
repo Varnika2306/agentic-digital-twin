@@ -140,7 +140,7 @@
         <button id="aikeyset" type="button">set</button>
         <span id="aistatus" class="hint"></span>
       </span>
-      <span class="hint" style="float:right">build 03-Dec 12:56</span>
+      <span class="hint" style="float:right">build 03-Dec 14:20</span>
     </div>
     <div id="chips"></div>
     <div id="chatlog"><div class="msg bot">Hi! I run this dashboard. Ask me anything about the twin, the policies or the RL agent - or give me an order, like "break machine 3". By default I'm an offline rule bot; pick Gemini or Grok in the brain selector and paste your own key for real AI answers.</div></div>
@@ -705,6 +705,7 @@ function policyAction(name, env){
 
   /* ---- optional LLM AI mode: key pasted at runtime, never stored ---- */
   var aiProvider = "rule", aiKey = null;
+  var aiSession = 0;  /* bumped on provider/key change so in-flight AI calls cancel */
 
   function stateSnapshot(){
     function brief(env, side, sel){
@@ -718,6 +719,8 @@ function policyAction(name, env){
   }
 
   function askLLM(question){
+    var provider = aiProvider, key = aiKey, session = aiSession;
+    var stale = function(){ return session !== aiSession; };
     var sys = "You are the control-room assistant inside a student's digital-twin factory dashboard demo. " +
       "Five machines replay real FEMTO/PRONOSTIA bearing failures; a neural twin predicts each machine's remaining useful life (RUL) with uncertainty. " +
       "Maintenance policies available: run-to-failure, fixed 60-step interval, threshold (RUL<30%), twin scheduler (acts when (1-RUL)+uncertainty exceeds its gate), and a DQN reinforcement-learning agent trained on the simulator. " +
@@ -729,11 +732,12 @@ function policyAction(name, env){
        and show Google's own error.message so the cause is visible in the chat. */
     var GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
     var GROK_MODELS = ["grok-3-mini", "grok-3"];
-    if (aiProvider === "gemini"){
+    if (provider === "gemini"){
       var geminiTry = function(i, attempt){
+        if (stale()) return Promise.reject(new Error("cancelled"));
         return fetch("https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_MODELS[i] + ":generateContent", {
           method: "POST",
-          headers: {"Content-Type": "application/json", "x-goog-api-key": aiKey},
+          headers: {"Content-Type": "application/json", "x-goog-api-key": key},
           body: JSON.stringify({systemInstruction: {parts: [{text: sys}]}, contents: [{role: "user", parts: [{text: question}]}]})
         }).then(function(r){
           if (r.ok) return r.json();
@@ -741,7 +745,7 @@ function policyAction(name, env){
             var msg = (b && b.error && b.error.message) ? b.error.message : r.statusText;
             var busy = (r.status === 429 || r.status === 503);
             if (busy && attempt < 1)
-              return new Promise(function(res){ setTimeout(res, 2500); }).then(function(){ return geminiTry(i, attempt + 1); });
+              return new Promise(function(res){ setTimeout(res, 2500); }).then(function(){ if (stale()) throw new Error("cancelled"); return geminiTry(i, attempt + 1); });
             if ((busy || r.status === 400 || r.status === 404) && i + 1 < GEMINI_MODELS.length) return geminiTry(i + 1, 0);
             throw new Error("Gemini HTTP " + r.status + " (" + GEMINI_MODELS[i] + "): " + msg);
           });
@@ -758,9 +762,10 @@ function policyAction(name, env){
         });
     }
     var grokTry = function(i, attempt){
+      if (stale()) return Promise.reject(new Error("cancelled"));
       return fetch("https://api.x.ai/v1/chat/completions", {
         method: "POST",
-        headers: {"Content-Type": "application/json", "Authorization": "Bearer " + aiKey},
+        headers: {"Content-Type": "application/json", "Authorization": "Bearer " + key},
         body: JSON.stringify({model: GROK_MODELS[i], messages: [{role: "system", content: sys}, {role: "user", content: question}]})
       }).then(function(r){
         if (r.ok) return r.json();
@@ -768,7 +773,7 @@ function policyAction(name, env){
           var msg = (b && b.error && b.error.message) ? b.error.message : r.statusText;
           var busy = (r.status === 429 || r.status === 503);
           if (busy && attempt < 1)
-            return new Promise(function(res){ setTimeout(res, 2500); }).then(function(){ return grokTry(i, attempt + 1); });
+            return new Promise(function(res){ setTimeout(res, 2500); }).then(function(){ if (stale()) throw new Error("cancelled"); return grokTry(i, attempt + 1); });
           if ((busy || r.status === 400 || r.status === 404) && i + 1 < GROK_MODELS.length) return grokTry(i + 1, 0);
           throw new Error("Grok HTTP " + r.status + " (" + GROK_MODELS[i] + "): " + msg);
         });
@@ -791,16 +796,19 @@ function policyAction(name, env){
     if (cmd){ chatSay("bot", "<b>control room:</b> " + cmd); return; }
     if (aiProvider !== "rule" && aiKey){
       var log = $("chatlog");
+      var provider = aiProvider, session = aiSession;
       var thinking = document.createElement("div");
       thinking.className = "msg bot";
-      thinking.innerHTML = "<b>control room (" + aiProvider + "):</b> thinking...";
+      thinking.innerHTML = "<b>control room (" + provider + "):</b> thinking...";
       log.appendChild(thinking); log.scrollTop = log.scrollHeight;
       askLLM(text).then(function(ans){
-        thinking.innerHTML = "<b>control room (" + aiProvider + "):</b> " + ans.replace(/</g,"&lt;").replace(/\*\*(.*?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+        if (session !== aiSession) return;
+        thinking.innerHTML = "<b>control room (" + provider + "):</b> " + ans.replace(/</g,"&lt;").replace(/\*\*(.*?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
         log.scrollTop = log.scrollHeight;
       }).catch(function(err){
-        var keyhint = /API key not valid/i.test(err.message) ? " Google rejected the key itself - make a fresh unrestricted key at aistudio.google.com/apikey and paste it right away." : "";
-        thinking.innerHTML = "<b>control room:</b> <span class=\"hint\">(AI unavailable: " + err.message + keyhint + " - rule bot answered)</span><br>" + chatAnswer(text);
+        if (session !== aiSession) return;
+        thinking.innerHTML = "<b>control room:</b> <span class=\"hint\"></span><br>" + chatAnswer(text);
+        thinking.querySelector(".hint").textContent = "(AI unavailable: " + err.message + " - rule bot answered)";
         log.scrollTop = log.scrollHeight;
       });
       return;
@@ -810,12 +818,13 @@ function policyAction(name, env){
 
   $("aimode").onchange = function(){
     aiProvider = this.value;
+    aiSession++;
     $("aikeyrow").style.display = aiProvider === "rule" ? "none" : "inline";
     $("aistatus").textContent = aiProvider === "rule" ? "" : (aiKey ? "key set (this tab only)" : "no key yet - rule bot keeps answering until you set one");
   };
   $("aikeyset").onclick = function(){
     var k = $("aikey").value.trim();
-    if (k){ aiKey = k; $("aikey").value = ""; $("aistatus").textContent = "key set (this tab only, never saved)"; }
+    if (k){ aiKey = k; aiSession++; $("aikey").value = ""; $("aistatus").textContent = "key set (this tab only, never saved)"; }
   };
 
   var CHIPS = ["which policy is best?", "what is a digital twin?", "how was the RL agent trained?", "break machine 3", "send crew to M2", "switch to RL agent", "help"];
