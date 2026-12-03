@@ -140,6 +140,7 @@
         <button id="aikeyset" type="button">set</button>
         <span id="aistatus" class="hint"></span>
       </span>
+      <span class="hint" style="float:right">build 03-Dec 12:56</span>
     </div>
     <div id="chips"></div>
     <div id="chatlog"><div class="msg bot">Hi! I run this dashboard. Ask me anything about the twin, the policies or the RL agent - or give me an order, like "break machine 3". By default I'm an offline rule bot; pick Gemini or Grok in the brain selector and paste your own key for real AI answers.</div></div>
@@ -729,7 +730,7 @@ function policyAction(name, env){
     var GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
     var GROK_MODELS = ["grok-3-mini", "grok-3"];
     if (aiProvider === "gemini"){
-      var geminiTry = function(i){
+      var geminiTry = function(i, attempt){
         return fetch("https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_MODELS[i] + ":generateContent", {
           method: "POST",
           headers: {"Content-Type": "application/json", "x-goog-api-key": aiKey},
@@ -738,15 +739,25 @@ function policyAction(name, env){
           if (r.ok) return r.json();
           return r.json().catch(function(){ return null; }).then(function(b){
             var msg = (b && b.error && b.error.message) ? b.error.message : r.statusText;
-            if ((r.status === 400 || r.status === 404) && i + 1 < GEMINI_MODELS.length) return geminiTry(i + 1);
+            var busy = (r.status === 429 || r.status === 503);
+            if (busy && attempt < 1)
+              return new Promise(function(res){ setTimeout(res, 2500); }).then(function(){ return geminiTry(i, attempt + 1); });
+            if ((busy || r.status === 400 || r.status === 404) && i + 1 < GEMINI_MODELS.length) return geminiTry(i + 1, 0);
             throw new Error("Gemini HTTP " + r.status + " (" + GEMINI_MODELS[i] + "): " + msg);
           });
         });
       };
-      return geminiTry(0)
-        .then(function(d){ return d.candidates[0].content.parts.map(function(p){return p.text;}).join(""); });
+      return geminiTry(0, 0)
+        .then(function(d){
+          var c = d && d.candidates && d.candidates[0];
+          if (!c || !c.content || !c.content.parts){
+            var why = (d && d.promptFeedback && d.promptFeedback.blockReason) || (c && c.finishReason) || "empty response";
+            throw new Error("Gemini: no answer (" + why + ")");
+          }
+          return c.content.parts.map(function(p){return p.text;}).join("");
+        });
     }
-    var grokTry = function(i){
+    var grokTry = function(i, attempt){
       return fetch("https://api.x.ai/v1/chat/completions", {
         method: "POST",
         headers: {"Content-Type": "application/json", "Authorization": "Bearer " + aiKey},
@@ -755,13 +766,20 @@ function policyAction(name, env){
         if (r.ok) return r.json();
         return r.json().catch(function(){ return null; }).then(function(b){
           var msg = (b && b.error && b.error.message) ? b.error.message : r.statusText;
-          if ((r.status === 400 || r.status === 404) && i + 1 < GROK_MODELS.length) return grokTry(i + 1);
+          var busy = (r.status === 429 || r.status === 503);
+          if (busy && attempt < 1)
+            return new Promise(function(res){ setTimeout(res, 2500); }).then(function(){ return grokTry(i, attempt + 1); });
+          if ((busy || r.status === 400 || r.status === 404) && i + 1 < GROK_MODELS.length) return grokTry(i + 1, 0);
           throw new Error("Grok HTTP " + r.status + " (" + GROK_MODELS[i] + "): " + msg);
         });
       });
     };
-    return grokTry(0)
-      .then(function(d){ return d.choices[0].message.content; });
+    return grokTry(0, 0)
+      .then(function(d){
+        var ch = d && d.choices && d.choices[0];
+        if (!ch || !ch.message || ch.message.content == null) throw new Error("Grok: no answer (empty response)");
+        return ch.message.content;
+      });
   }
 
   function chatSend(text){
@@ -781,7 +799,8 @@ function policyAction(name, env){
         thinking.innerHTML = "<b>control room (" + aiProvider + "):</b> " + ans.replace(/</g,"&lt;").replace(/\*\*(.*?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
         log.scrollTop = log.scrollHeight;
       }).catch(function(err){
-        thinking.innerHTML = "<b>control room:</b> <span class=\"hint\">(AI unavailable: " + err.message + " - rule bot answered)</span><br>" + chatAnswer(text);
+        var keyhint = /API key not valid/i.test(err.message) ? " Google rejected the key itself - make a fresh unrestricted key at aistudio.google.com/apikey and paste it right away." : "";
+        thinking.innerHTML = "<b>control room:</b> <span class=\"hint\">(AI unavailable: " + err.message + keyhint + " - rule bot answered)</span><br>" + chatAnswer(text);
         log.scrollTop = log.scrollHeight;
       });
       return;
