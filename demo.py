@@ -995,7 +995,8 @@ function policyAction(name, env){
       "Answer in 2-4 short, plain sentences a student could say aloud in class. If asked to do something to the dashboard, say the rule bot handles commands. Live state right now:\n" + stateSnapshot();
     /* Current model ids (checked against Google's live docs Dec 3, 2026:
        gemini-2.0-flash was shut down June 1, 2026 -> HTTP 404).
-       On a 404 (model retired again), fall through to the next id. */
+       On a 400/404 (bad request or retired model), fall through to the next id
+       and show Google's own error.message so the cause is visible in the chat. */
     var GEMINI_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
     var GROK_MODELS = ["grok-3-mini", "grok-3"];
     if (aiProvider === "gemini"){
@@ -1003,11 +1004,14 @@ function policyAction(name, env){
         return fetch("https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_MODELS[i] + ":generateContent", {
           method: "POST",
           headers: {"Content-Type": "application/json", "x-goog-api-key": aiKey},
-          body: JSON.stringify({contents: [{parts: [{text: sys + "\n\nQuestion: " + question}]}]})
+          body: JSON.stringify({systemInstruction: {parts: [{text: sys}]}, contents: [{role: "user", parts: [{text: question}]}]})
         }).then(function(r){
-          if (r.status === 404 && i + 1 < GEMINI_MODELS.length) return geminiTry(i + 1);
-          if (!r.ok) throw new Error("Gemini HTTP " + r.status);
-          return r.json();
+          if (r.ok) return r.json();
+          return r.json().catch(function(){ return null; }).then(function(b){
+            var msg = (b && b.error && b.error.message) ? b.error.message : r.statusText;
+            if ((r.status === 400 || r.status === 404) && i + 1 < GEMINI_MODELS.length) return geminiTry(i + 1);
+            throw new Error("Gemini HTTP " + r.status + " (" + GEMINI_MODELS[i] + "): " + msg);
+          });
         });
       };
       return geminiTry(0)
@@ -1019,9 +1023,12 @@ function policyAction(name, env){
         headers: {"Content-Type": "application/json", "Authorization": "Bearer " + aiKey},
         body: JSON.stringify({model: GROK_MODELS[i], messages: [{role: "system", content: sys}, {role: "user", content: question}]})
       }).then(function(r){
-        if (r.status === 404 && i + 1 < GROK_MODELS.length) return grokTry(i + 1);
-        if (!r.ok) throw new Error("Grok HTTP " + r.status);
-        return r.json();
+        if (r.ok) return r.json();
+        return r.json().catch(function(){ return null; }).then(function(b){
+          var msg = (b && b.error && b.error.message) ? b.error.message : r.statusText;
+          if ((r.status === 400 || r.status === 404) && i + 1 < GROK_MODELS.length) return grokTry(i + 1);
+          throw new Error("Grok HTTP " + r.status + " (" + GROK_MODELS[i] + "): " + msg);
+        });
       });
     };
     return grokTry(0)
