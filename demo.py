@@ -360,6 +360,26 @@ DASHBOARD_TEMPLATE = r'''<!DOCTYPE html>
     <div id="alertlog"><div class="hint">No warnings yet. The twin watches all 10 machines (both panels) every tick.</div></div>
   </div>
 
+  <div class="panel" id="live">
+    <h2>Live machine - your phone is the sensor <span class="hint">- open this page on a phone, tap connect, hold it against a running fan or mixer (or just shake it): real vibration wears down a virtual machine</span></h2>
+    <button id="liveconnect" class="primary">connect phone sensor</button>
+    <span id="livestatus" class="hint">off - reads the phone's motion sensor in this tab only; nothing is uploaded</span>
+    <div id="livedash" style="display:none; margin-top:8px">
+      <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap">
+        <div style="flex:1; min-width:230px">
+          <div style="background:#e8e8e8; border-radius:6px; height:18px; overflow:hidden">
+            <div id="livebar" style="height:100%; width:100%; background:#2ca02c; transition:width .5s, background .5s"></div>
+          </div>
+          <div class="hint">machine health (from live vibration energy) - <b id="livesay">healthy</b></div>
+        </div>
+        <div>vibration <b id="livevib">0.00</b> m/s&sup2;</div>
+        <div>RUL estimate <b id="liverul">100%</b></div>
+        <button id="livefix">send crew (repair)</button>
+      </div>
+      <div class="hint" style="margin-top:5px">Live demo mode: real sensor &rarr; vibration energy &rarr; health estimate, the same signal chain the twin uses. The trained GRU model itself runs offline in Python; this card demonstrates the idea live in the browser. When it turns red, tap "send crew" - planned maintenance resets health, exactly like the simulator.</div>
+    </div>
+  </div>
+
   <div class="factories">
     <div class="panel">
       <h2>Left: <select id="polA"></select></h2>
@@ -411,7 +431,7 @@ DASHBOARD_TEMPLATE = r'''<!DOCTYPE html>
         <button id="aikeyset" type="button">set</button>
         <span id="aistatus" class="hint"></span>
       </span>
-      <span class="hint" style="float:right">build 03-Dec 14:20</span>
+      <span class="hint" style="float:right">build 04-Dec 18:50</span>
     </div>
     <div id="chips"></div>
     <div id="chatlog"><div class="msg bot">Hi! I run this dashboard. Ask me anything about the twin, the policies or the RL agent - or give me an order, like "break machine 3". By default I'm an offline rule bot; pick Gemini or Grok in the brain selector and paste your own key for real AI answers.</div></div>
@@ -882,6 +902,75 @@ function policyAction(name, env){
     }
   }
 
+  /* ---- live phone-sensor machine (demo): real vibration -> health estimate ---- */
+  var live = { on:false, health:100, vib:0, samples:[], base:null, fixing:0, flagged:null };
+  function liveState(){
+    if (live.fixing > 0) return ["being repaired - crew on site", "#2878b8"];
+    var h = live.health;
+    return h > 60 ? ["healthy", "#2ca02c"] :
+           h > 30 ? ["watch - wear accelerating", "#d69e2e"] :
+           h > 0  ? ["ACT - the scheduler would dispatch the crew now", "#c53030"] :
+                    ["FAILED - unplanned breakdown", "#c53030"];
+  }
+  $("liveconnect").onclick = function(){
+    var start = function(){
+      if (live.on) return;
+      window.addEventListener("devicemotion", function(e){
+        var a = e.accelerationIncludingGravity;
+        if (!a || a.x == null) a = e.acceleration;
+        if (!a || a.x == null) return;
+        var m = Math.sqrt(a.x*a.x + a.y*a.y + a.z*a.z);
+        live.base = (live.base == null) ? m : live.base + (m - live.base) * 0.02;
+        live.samples.push(m - live.base);
+      });
+      live.on = true;
+      $("liveconnect").style.display = "none";
+      $("livedash").style.display = "block";
+      $("livestatus").textContent = "listening - rest the phone on the machine (or hold it and shake to simulate a fault)";
+    };
+    if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function"){
+      DeviceMotionEvent.requestPermission().then(function(p){
+        if (p === "granted") start(); else $("livestatus").textContent = "sensor permission was denied - allow motion access in your browser settings and tap again";
+      }).catch(function(){ $("livestatus").textContent = "sensor permission failed - Chrome on Android is the reliable path"; });
+    } else if ("DeviceMotionEvent" in window){ start(); }
+    else $("livestatus").textContent = "no motion sensor on this device - open this page on a phone (Chrome on Android works best)";
+  };
+  $("livefix").onclick = function(){
+    if (!live.on || live.fixing > 0 || live.health > 60) return;
+    live.fixing = 3; live.flagged = null;
+  };
+  setInterval(function(){
+    if (!live.on) return;
+    var s = live.samples; live.samples = [];
+    if (s.length){
+      var rms = Math.sqrt(s.reduce(function(t,x){ return t + x*x; }, 0) / s.length);
+      live.vib = live.vib * 0.5 + rms * 0.5;
+    } else if (live.vib === 0){
+      $("livestatus").textContent = "connected, waiting for sensor data - if the number never moves, this device has no motion sensor";
+    }
+    if (live.fixing > 0){
+      live.fixing -= 0.5;
+      if (live.fixing <= 0){ live.health = 100; live.flagged = null; }
+    } else {
+      var wear = Math.max(0, live.vib - 0.35) * 1.8;
+      live.health = Math.max(0, live.health - wear * 0.5);
+    }
+    var st = liveState();
+    $("livebar").style.width = Math.round(live.health) + "%";
+    $("livebar").style.background = st[1];
+    $("livesay").textContent = st[0];
+    $("livevib").textContent = live.vib.toFixed(2);
+    $("liverul").textContent = Math.round(live.health) + "%";
+    if (live.fixing <= 0 && live.health <= 30 && live.health > 0 && live.flagged !== "low"){
+      live.flagged = "low";
+      logAlert("red", "<b>LIVE phone machine:</b> health " + Math.round(live.health) + "%, vibration " + live.vib.toFixed(2) + " m/s&sup2; - risk bid would pass the gate, the crew should go now.");
+    }
+    if (live.fixing <= 0 && live.health <= 0 && live.flagged !== "fail"){
+      live.flagged = "fail";
+      logAlert("red", "<b>LIVE phone machine FAILED</b> after sustained high vibration - the expensive unplanned case.");
+    }
+  }, 500);
+
   /* ---- control-room chat: rule-based intents, fully offline ---- */
   var manualOrders = { A: [], B: [] };  // machine indices queued by chat/click, applied each tick
 
@@ -969,6 +1058,8 @@ function policyAction(name, env){
     }
     if (/ai mode|gemini|grok|llm|api key|smart/.test(t))
       return "Pick <b>Gemini AI</b> or <b>Grok AI</b> in the brain selector above, paste your own API key, and my answers come from the real model with live dashboard state. The key stays in this tab's memory only - it is never saved or sent anywhere except the provider. If the AI call fails for any reason, the offline rule bot answers instead, so the demo never breaks.";
+    if (/live machine|phone|sensor/.test(t))
+      return live.on ? "The live phone-sensor machine is at <b>" + Math.round(live.health) + "% health</b>, vibration " + live.vib.toFixed(2) + " m/s&sup2;. " + (live.fixing > 0 ? "The crew is on it." : live.health <= 30 ? "The twin scheduler would send the crew now." : "No crew needed yet.") : "No live sensor connected yet. On a phone, tap <b>connect phone sensor</b> in the Live machine panel up top.";
     if (/help|what can you|commands/.test(t))
       return "I can <b>answer questions</b> (twin, RUL, policies, RL training, data, costs) and <b>take orders</b>: \"break machine 3\", \"send crew to M2\", \"switch to RL agent\", \"use threshold on the left\", \"pause\", \"play\", \"reset\", \"go faster\".";
     return "I'm a simple rule-based bot and didn't catch that. Try one of the suggestion chips, or say <b>help</b> to see what I understand.";
@@ -986,7 +1077,9 @@ function policyAction(name, env){
           return "M"+(i+1)+" true-health "+Math.round((1-Math.min(m.p,1))*100)+"%, twin RUL "+Math.round(obs[i][0]*100)+"+-"+Math.round(obs[i][1]*100)+"%"+(m.busy>0 ? (m.maint?" [being fixed]":" [failed, being repaired]") : "");
         }).join("; ");
     }
-    return brief(envA, "Left", "polA") + "\n" + brief(envB, "Right", "polB");
+    var s = brief(envA, "Left", "polA") + "\n" + brief(envB, "Right", "polB");
+    if (live.on) s += "\nLive phone-sensor machine: health " + Math.round(live.health) + "%, vibration " + live.vib.toFixed(2) + " m/s^2" + (live.fixing > 0 ? " (being repaired)" : "");
+    return s;
   }
 
   function askLLM(question){
